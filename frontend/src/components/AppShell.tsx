@@ -89,40 +89,55 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     setAuthSubmitting(true);
     try {
-      const { data, error } = await supabase.functions.invoke<{
-        session?: { access_token: string; refresh_token: string };
-        error?: string;
-      }>("pin-login", {
-        body: { pin: cleanedPin },
+      const { data, error } = await supabase.rpc("verify_manager_pin", {
+        p_pin: cleanedPin,
       });
 
       if (error) {
-        let message = error.message || "PIN verification failed.";
-        const ctx = (error as { context?: Response }).context;
-        if (ctx && typeof ctx.json === "function") {
-          try {
-            const errBody = (await ctx.json()) as { error?: string };
-            if (errBody?.error) message = errBody.error;
-          } catch {
-            // ignore non-json error responses
-          }
-          if (ctx.status === 404) {
-            message =
-              "PIN login Edge Function (pin-login) is not deployed yet on Supabase. Deploy supabase/functions/pin-login/index.ts with JWT verification off.";
-          }
+        throw new Error(error.message || "PIN verification failed.");
+      }
+
+      const result = data as {
+        ok?: boolean;
+        error?: string;
+        email?: string;
+        secret?: string;
+      } | null;
+
+      if (!result?.ok || !result.email || !result.secret) {
+        throw new Error(result?.error || "Invalid manager PIN for today.");
+      }
+
+      const { data: signInData, error: signInErr } =
+        await supabase.auth.signInWithPassword({
+          email: result.email,
+          password: result.secret,
+        });
+
+      if (signInErr) {
+        const lower = signInErr.message.toLowerCase();
+        if (lower.includes("email not confirmed")) {
+          throw new Error(
+            "Manager account pending one-time confirmation in Supabase Dashboard → Authentication → Users (confirm admin@staypal.app)."
+          );
         }
-        throw new Error(message);
+        if (lower.includes("invalid login credentials")) {
+          const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
+            email: result.email,
+            password: result.secret,
+          });
+          if (signUpErr) throw signUpErr;
+          if (!signUpData.session) {
+            throw new Error(
+              "Manager account created! Confirm admin@staypal.app once in Supabase Dashboard → Authentication → Users, then enter PIN again."
+            );
+          }
+        } else {
+          throw signInErr;
+        }
+      } else if (!signInData.session) {
+        throw new Error("Could not establish manager session.");
       }
-
-      if (!data?.session?.access_token || !data?.session?.refresh_token) {
-        throw new Error(data?.error || "Unable to start manager session.");
-      }
-
-      const { error: sessionErr } = await supabase.auth.setSession({
-        access_token: data.session.access_token,
-        refresh_token: data.session.refresh_token,
-      });
-      if (sessionErr) throw sessionErr;
 
       setPin("");
     } catch (err) {
@@ -279,7 +294,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   ? "border-teal-700 bg-teal-700 text-white"
                   : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
               }`}
-              title="Configure PG floors, flats & bed pricing"
+              title="Setup PG floors, flats & bed pricing"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span>Setup PG</span>
@@ -380,7 +395,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="rounded-xl bg-slate-50 p-3">
                 <p className="font-semibold text-slate-500">Active Role</p>
                 <p className="mt-0.5 font-bold text-slate-900">
-                  PG Admin / Manager ({user.email || "manager@staypal.local"})
+                  PG Admin / Manager ({user.email || "admin@staypal.app"})
                 </p>
               </div>
               <div className="rounded-xl bg-slate-50 p-3">
