@@ -153,6 +153,16 @@ function TenantDetailContent() {
     }
   };
 
+  const handleOpenDoc = async (docId: number) => {
+    try {
+      setError(null);
+      const url = await api.getDocumentSignedUrl(docId);
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to open KYC document.");
+    }
+  };
+
   const openTransferModal = () => {
     const availRoom = rooms.find((r) => r.available_beds > 0);
     if (availRoom) {
@@ -503,14 +513,14 @@ function TenantDetailContent() {
                     </p>
                   </div>
                   <div className="ml-2 flex items-center gap-1.5">
-                    <a
-                      href={api.documentFileUrl(doc.id)}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => handleOpenDoc(doc.id)}
+                      title="Open KYC document"
                       className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:text-teal-700"
                     >
                       <ExternalLink className="h-4 w-4" />
-                    </a>
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleDeleteDoc(doc.id)}

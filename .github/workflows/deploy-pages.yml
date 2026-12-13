@@ -37,7 +37,8 @@ jobs:
       - name: Build static Next.js export for GitHub Pages
         env:
           NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
-          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL || 'http://localhost:8000' }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL || 'https://exjvjyxxhchcnzuntysg.supabase.co' }}
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_eex3AkvFeF2LBCC7lYbHEQ_sqXjBy1D' }}
         run: npm run build
 
       - name: Upload static artifact

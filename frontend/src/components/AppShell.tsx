@@ -5,16 +5,22 @@ import { usePathname } from "next/navigation";
 import {
   BedDouble,
   Building2,
+  Database,
+  Eye,
+  EyeOff,
   Home,
   IndianRupee,
-  Server,
+  KeyRound,
+  LogOut,
+  ShieldCheck,
   SlidersHorizontal,
   UserPlus,
   Users,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { api, getApiBaseUrl, getDefaultApiUrl, setApiBaseUrl } from "@/lib/api";
+import type { User } from "@supabase/supabase-js";
+import { SUPABASE_URL, supabase } from "@/lib/supabase";
 
 const TAB_ITEMS = [
   { href: "/", label: "Home", icon: Home },
@@ -26,31 +32,111 @@ const TAB_ITEMS = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
-  const [showApiModal, setShowApiModal] = useState(false);
-  const [apiUrlInput, setApiUrlInput] = useState("");
+  const isPayPage = pathname === "/pay" || pathname.startsWith("/pay/");
 
-  const checkBackend = useCallback(async () => {
+  const [authLoading, setAuthLoading] = useState(!isPayPage);
+  const [user, setUser] = useState<User | null>(null);
+  const [showAccountModal, setShowAccountModal] = useState(false);
+
+  const [pin, setPin] = useState("");
+  const [showPin, setShowPin] = useState(false);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const syncUser = useCallback(async () => {
     try {
-      await api.checkHealth();
-      setBackendOnline(true);
+      const { data, error } = await supabase.auth.getUser();
+      if (error) {
+        setUser(null);
+      } else {
+        setUser(data.user);
+      }
     } catch {
-      setBackendOnline(false);
+      setUser(null);
+    } finally {
+      setAuthLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    setApiUrlInput(getApiBaseUrl());
-    checkBackend();
-  }, [checkBackend]);
+    if (isPayPage) {
+      setAuthLoading(false);
+      return;
+    }
 
-  const handleSaveApiUrl = async (e: React.FormEvent) => {
+    syncUser();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+      setAuthLoading(false);
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [isPayPage, syncUser]);
+
+  const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setApiBaseUrl(apiUrlInput);
-    setShowApiModal(false);
-    setBackendOnline(null);
-    await checkBackend();
-    window.location.reload();
+    setAuthError(null);
+
+    const cleanedPin = pin.replace(/\D/g, "");
+    if (cleanedPin.length !== 6) {
+      setAuthError("Enter the 6-digit PG Admin / Manager PIN.");
+      return;
+    }
+
+    setAuthSubmitting(true);
+    try {
+      const { data, error } = await supabase.functions.invoke<{
+        session?: { access_token: string; refresh_token: string };
+        error?: string;
+      }>("pin-login", {
+        body: { pin: cleanedPin },
+      });
+
+      if (error) {
+        let message = error.message || "PIN verification failed.";
+        const ctx = (error as { context?: Response }).context;
+        if (ctx && typeof ctx.json === "function") {
+          try {
+            const errBody = (await ctx.json()) as { error?: string };
+            if (errBody?.error) message = errBody.error;
+          } catch {
+            // ignore non-json error responses
+          }
+          if (ctx.status === 404) {
+            message =
+              "PIN login Edge Function (pin-login) is not deployed yet on Supabase. Deploy supabase/functions/pin-login/index.ts with JWT verification off.";
+          }
+        }
+        throw new Error(message);
+      }
+
+      if (!data?.session?.access_token || !data?.session?.refresh_token) {
+        throw new Error(data?.error || "Unable to start manager session.");
+      }
+
+      const { error: sessionErr } = await supabase.auth.setSession({
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token,
+      });
+      if (sessionErr) throw sessionErr;
+
+      setPin("");
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Invalid PIN.");
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+    setShowAccountModal(false);
+    setUser(null);
+    setPin("");
   };
 
   const isActive = (href: string) => {
@@ -65,9 +151,105 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return pathname.startsWith(href);
   };
 
-  const isPayPage = pathname === "/pay" || pathname.startsWith("/pay/");
   if (isPayPage) {
     return <div className="min-h-screen bg-slate-100/90">{children}</div>;
+  }
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-100/90 p-4">
+        <div className="app-card w-full max-w-sm p-6 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-700 text-white">
+            <Building2 className="h-6 w-6" />
+          </div>
+          <p className="mt-3 text-sm font-bold text-slate-900">Connecting to Staypal...</p>
+          <p className="mt-1 text-xs text-slate-500">Checking PG Manager session</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-100/90 p-4">
+        <div className="app-card w-full max-w-sm p-6 sm:p-8">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-600 to-teal-800 text-white shadow-sm">
+              <Building2 className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold tracking-tight text-slate-900">Staypal</h1>
+              <p className="text-xs text-slate-500">PG Admin / Manager Access</p>
+            </div>
+          </div>
+
+          <div className="mt-5 rounded-2xl border border-teal-100 bg-teal-50/60 p-3.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-teal-900">
+              <ShieldCheck className="h-4 w-4 text-teal-700" />
+              <span>Daily Manager PIN Required</span>
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-teal-800/80">
+              Enter today&apos;s 6-digit PG Admin / Manager PIN to unlock rooms, tenants, KYC,
+              and rent records.
+            </p>
+          </div>
+
+          {authError && (
+            <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
+              {authError}
+            </div>
+          )}
+
+          <form onSubmit={handlePinSubmit} className="mt-4 space-y-4">
+            <div>
+              <label
+                htmlFor="manager-pin"
+                className="mb-1.5 block text-xs font-semibold text-slate-700"
+              >
+                6-Digit Manager PIN
+              </label>
+              <div className="relative">
+                <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  id="manager-pin"
+                  required
+                  autoFocus
+                  type={showPin ? "text" : "password"}
+                  inputMode="numeric"
+                  pattern="\d{6}"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="••••••"
+                  className="input-field pl-10 pr-11 text-center font-mono text-lg font-bold tracking-[0.4em]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPin((prev) => !prev)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  aria-label={showPin ? "Hide PIN" : "Show PIN"}
+                >
+                  {showPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={authSubmitting || pin.length !== 6}
+              className="btn-primary w-full py-3 text-sm"
+            >
+              {authSubmitting ? "Verifying PIN..." : "Unlock PG Dashboard"}
+            </button>
+          </form>
+
+          <p className="mt-4 text-center text-[11px] text-slate-500">
+            Admin / Manager session verified by Supabase.
+          </p>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -81,10 +263,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
             <div>
               <span className="block text-base font-bold tracking-tight text-slate-900">
-                PGNest
+                Staypal
               </span>
               <span className="block text-[11px] font-medium text-slate-500">
-                PG Owner App
+                PG Admin / Manager
               </span>
             </div>
           </Link>
@@ -104,38 +286,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
             <button
               type="button"
-              onClick={() => {
-                setApiUrlInput(getApiBaseUrl());
-                setShowApiModal(true);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
-                backendOnline === true
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                  : backendOnline === false
-                  ? "border-rose-200 bg-rose-50 text-rose-800"
-                  : "border-slate-200 bg-slate-50 text-slate-600"
-              }`}
-              title="Configure FastAPI Server"
+              onClick={() => setShowAccountModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition active:scale-95"
+              title="PG Manager session & lock"
             >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  backendOnline === true
-                    ? "bg-emerald-500"
-                    : backendOnline === false
-                    ? "bg-rose-500"
-                    : "bg-slate-400"
-                }`}
-              />
-              <span className="hidden sm:inline">
-                {backendOnline === true
-                  ? "Connected"
-                  : backendOnline === false
-                  ? "Offline"
-                  : "Connecting"}
-              </span>
-              <span className="sm:hidden">
-                {backendOnline === true ? "Live" : backendOnline === false ? "Offline" : "..."}
-              </span>
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              <span className="hidden sm:inline">Manager Active</span>
+              <span className="sm:hidden">Admin</span>
             </button>
           </div>
         </div>
@@ -195,11 +352,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      {/* API Endpoint Sheet Modal */}
-      {showApiModal && (
+      {/* Manager Session Modal */}
+      {showAccountModal && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4"
-          onClick={() => setShowApiModal(false)}
+          onClick={() => setShowAccountModal(false)}
         >
           <div
             className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl"
@@ -208,57 +365,48 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-slate-200 sm:hidden" />
             <div className="flex items-center justify-between pb-3">
               <div className="flex items-center gap-2">
-                <Server className="h-4 w-4 text-teal-700" />
-                <h2 className="text-base font-bold text-slate-900">Backend Server URL</h2>
+                <Database className="h-4 w-4 text-teal-700" />
+                <h2 className="text-base font-bold text-slate-900">PG Admin / Manager</h2>
               </div>
               <button
                 type="button"
-                onClick={() => setShowApiModal(false)}
+                onClick={() => setShowAccountModal(false)}
                 className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <form onSubmit={handleSaveApiUrl} className="space-y-4">
-              <p className="text-xs leading-relaxed text-slate-500">
-                Connect to your local or cloud FastAPI backend (e.g. Render, Railway, or{" "}
-                <code>http://127.0.0.1:8010</code>).
-              </p>
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  API Base URL
-                </label>
-                <input
-                  required
-                  type="url"
-                  value={apiUrlInput}
-                  onChange={(e) => setApiUrlInput(e.target.value)}
-                  placeholder="http://127.0.0.1:8010"
-                  className="input-field font-mono text-xs"
-                />
+            <div className="space-y-3 text-xs">
+              <div className="rounded-xl bg-slate-50 p-3">
+                <p className="font-semibold text-slate-500">Active Role</p>
+                <p className="mt-0.5 font-bold text-slate-900">
+                  PG Admin / Manager ({user.email || "manager@staypal.local"})
+                </p>
               </div>
-              <div className="flex items-center justify-between pt-2">
+              <div className="rounded-xl bg-slate-50 p-3">
+                <p className="font-semibold text-slate-500">Supabase Project</p>
+                <p className="mt-0.5 truncate font-mono text-[11px] text-slate-800">
+                  {SUPABASE_URL}
+                </p>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setApiUrlInput(getDefaultApiUrl())}
-                  className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                  onClick={() => setShowAccountModal(false)}
+                  className="btn-secondary"
                 >
-                  Reset Default
+                  Close
                 </button>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowApiModal(false)}
-                    className="btn-secondary"
-                  >
-                    Cancel
-                  </button>
-                  <button type="submit" className="btn-primary">
-                    Save & Connect
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-700"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Lock / Sign Out
+                </button>
               </div>
-            </form>
+            </div>
           </div>
         </div>
       )}
