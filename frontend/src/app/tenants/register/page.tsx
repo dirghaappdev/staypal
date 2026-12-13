@@ -577,7 +577,18 @@ function RegisterTenantContent() {
                         >
                           <span className="flex items-center gap-1.5 truncate">
                             {chosen && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
-                            {bed.bed_label}
+                            {bed.bed_code && (
+                              <span
+                                className={`rounded px-1 py-0.5 font-mono text-[10px] font-bold ${
+                                  chosen
+                                    ? "bg-white/20 text-white"
+                                    : "bg-slate-100 text-slate-700"
+                                }`}
+                              >
+                                {bed.bed_code}
+                              </span>
+                            )}
+                            <span className="truncate">{bed.bed_label}</span>
                           </span>
                           <span
                             className={`font-mono text-[10px] font-bold ${

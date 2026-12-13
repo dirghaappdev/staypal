@@ -2,10 +2,18 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { BedDouble, Plus, SlidersHorizontal, Trash2, Wrench, X } from "lucide-react";
+import {
+  ArrowRightLeft,
+  BedDouble,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  Wrench,
+  X,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import { FLAT_TYPE_LABELS, formatINR, getFlatTypeDisplay, SHARING_LABELS } from "@/lib/format";
-import type { FlatType, Room, SharingType } from "@/types";
+import type { Bed, FlatType, Room, SharingType } from "@/types";
 
 const SHARING_DEFAULTS: Record<SharingType, number> = {
   single: 1,
@@ -45,6 +53,14 @@ export default function RoomsPage() {
   const [securityDeposit, setSecurityDeposit] = useState("12000");
   const [selectedAmenities, setSelectedAmenities] = useState<string[]>(["WiFi", "Wardrobe"]);
   const [notes, setNotes] = useState("");
+
+  // Move Resident to Another Bed Modal
+  const [moveSource, setMoveSource] = useState<{ room: Room; bed: Bed } | null>(null);
+  const [moveTargetFloor, setMoveTargetFloor] = useState("");
+  const [moveTargetRoomId, setMoveTargetRoomId] = useState<number>(0);
+  const [moveTargetBedId, setMoveTargetBedId] = useState<number>(0);
+  const [moveUpdateRent, setMoveUpdateRent] = useState<boolean>(true);
+  const [moving, setMoving] = useState(false);
 
   const loadRooms = useCallback(async () => {
     try {
@@ -126,6 +142,46 @@ export default function RoomsPage() {
       await loadRooms();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete room.");
+    }
+  };
+
+  const openMoveModal = (room: Room, bed: Bed) => {
+    const availRoom =
+      rooms.find((r) => r.beds.some((b) => b.status === "available" && b.id !== bed.id)) ||
+      null;
+    setMoveSource({ room, bed });
+    setMoveUpdateRent(true);
+    if (availRoom) {
+      setMoveTargetFloor(availRoom.floor);
+      setMoveTargetRoomId(availRoom.id);
+      const firstAvailBed = availRoom.beds.find(
+        (b) => b.status === "available" && b.id !== bed.id
+      );
+      setMoveTargetBedId(firstAvailBed ? firstAvailBed.id : 0);
+    } else {
+      setMoveTargetFloor("");
+      setMoveTargetRoomId(0);
+      setMoveTargetBedId(0);
+    }
+  };
+
+  const handleConfirmMoveBed = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!moveSource?.bed.occupant || !moveTargetRoomId || !moveTargetBedId) return;
+    try {
+      setMoving(true);
+      setError(null);
+      await api.transferTenant(moveSource.bed.occupant.id, {
+        new_room_id: moveTargetRoomId,
+        new_bed_id: moveTargetBedId,
+        update_rent_to_room_default: moveUpdateRent,
+      });
+      setMoveSource(null);
+      await loadRooms();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to move resident to new bed.");
+    } finally {
+      setMoving(false);
     }
   };
 
@@ -310,8 +366,18 @@ export default function RoomsPage() {
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {bed.bed_code && (
+                          <span className="rounded-md bg-teal-100/90 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-teal-900">
+                            {bed.bed_code}
+                          </span>
+                        )}
                         <p className="text-xs font-bold text-slate-900">{bed.bed_label}</p>
+                        {bed.category_code && (
+                          <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                            {bed.category_code}
+                          </span>
+                        )}
                         <span className="rounded-md bg-white/90 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 ring-1 ring-slate-200/80">
                           {formatINR(bed.monthly_rent)}/mo
                         </span>
@@ -328,7 +394,7 @@ export default function RoomsPage() {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       {bed.status === "available" && (
                         <Link
                           href={`/tenants/register?roomId=${room.id}&bedId=${bed.id}`}
@@ -338,12 +404,23 @@ export default function RoomsPage() {
                         </Link>
                       )}
                       {bed.status === "occupied" && bed.occupant && (
-                        <Link
-                          href={`/tenants/detail?id=${bed.occupant.id}`}
-                          className="rounded-xl bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200 active:scale-95"
-                        >
-                          Profile
-                        </Link>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openMoveModal(room, bed)}
+                            className="inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1.5 text-xs font-semibold text-teal-800 ring-1 ring-teal-200 transition active:scale-95 hover:bg-teal-50"
+                            title="Move resident to another bed"
+                          >
+                            <ArrowRightLeft className="h-3.5 w-3.5" />
+                            Move
+                          </button>
+                          <Link
+                            href={`/tenants/detail?id=${bed.occupant.id}`}
+                            className="rounded-xl bg-white px-2.5 py-1.5 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200 active:scale-95"
+                          >
+                            Profile
+                          </Link>
+                        </>
                       )}
                       {bed.status !== "occupied" && (
                         <button
@@ -564,6 +641,182 @@ export default function RoomsPage() {
           </div>
         </div>
       )}
+
+      {/* Move Resident to Another Bed Modal */}
+      {moveSource && moveSource.bed.occupant && (() => {
+        const availableFloors = Array.from(
+          new Set(
+            rooms
+              .filter((r) => r.beds.some((b) => b.status === "available"))
+              .map((r) => r.floor)
+          )
+        );
+        const roomsOnTargetFloor = rooms.filter(
+          (r) =>
+            r.floor === moveTargetFloor && r.beds.some((b) => b.status === "available")
+        );
+        const selectedTargetRoom =
+          rooms.find((r) => r.id === moveTargetRoomId) || null;
+        const selectedTargetBed =
+          selectedTargetRoom?.beds.find((b) => b.id === moveTargetBedId) || null;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4"
+            onClick={() => setMoveSource(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-slate-200 sm:hidden" />
+              <div className="flex items-center justify-between pb-3">
+                <div className="flex items-center gap-2">
+                  <ArrowRightLeft className="h-4 w-4 text-teal-700" />
+                  <h2 className="text-lg font-bold text-slate-900">Move Resident Bed</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMoveSource(null)}
+                  className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="mb-4 rounded-2xl border border-indigo-100 bg-indigo-50/70 p-3 text-xs">
+                <p className="font-bold text-indigo-950">
+                  {moveSource.bed.occupant.full_name}
+                </p>
+                <p className="mt-0.5 text-indigo-800">
+                  Current: Flat {moveSource.room.room_number} •{" "}
+                  <span className="font-mono font-bold">
+                    {moveSource.bed.bed_code || moveSource.bed.bed_label}
+                  </span>{" "}
+                  ({moveSource.bed.bed_label}) •{" "}
+                  <span className="font-mono font-bold">
+                    {formatINR(moveSource.bed.monthly_rent)}/mo
+                  </span>
+                </p>
+              </div>
+
+              {availableFloors.length === 0 ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+                  No vacant beds available right now. Check out a resident or add more beds
+                  in Setup PG.
+                </div>
+              ) : (
+                <form onSubmit={handleConfirmMoveBed} className="space-y-3.5">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Target Floor
+                    </label>
+                    <select
+                      value={moveTargetFloor}
+                      onChange={(e) => {
+                        const fl = e.target.value;
+                        setMoveTargetFloor(fl);
+                        const nextRoom = rooms.find(
+                          (r) =>
+                            r.floor === fl && r.beds.some((b) => b.status === "available")
+                        );
+                        setMoveTargetRoomId(nextRoom ? nextRoom.id : 0);
+                        const nextBed = nextRoom?.beds.find(
+                          (b) => b.status === "available"
+                        );
+                        setMoveTargetBedId(nextBed ? nextBed.id : 0);
+                      }}
+                      className="input-field"
+                    >
+                      {availableFloors.map((fl) => (
+                        <option key={fl} value={fl}>
+                          {fl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Target Flat / Room
+                    </label>
+                    <select
+                      value={moveTargetRoomId}
+                      onChange={(e) => {
+                        const rid = Number(e.target.value);
+                        setMoveTargetRoomId(rid);
+                        const rm = rooms.find((r) => r.id === rid);
+                        const nextBed = rm?.beds.find((b) => b.status === "available");
+                        setMoveTargetBedId(nextBed ? nextBed.id : 0);
+                      }}
+                      className="input-field"
+                    >
+                      {roomsOnTargetFloor.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          Flat {r.room_number} ({getFlatTypeDisplay(r.flat_type, r.flat_type_label)} •{" "}
+                          {r.available_beds} free)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Target Bed (Unique ID &amp; Charge)
+                    </label>
+                    <select
+                      value={moveTargetBedId}
+                      onChange={(e) => setMoveTargetBedId(Number(e.target.value))}
+                      className="input-field"
+                    >
+                      {selectedTargetRoom?.beds
+                        .filter((b) => b.status === "available")
+                        .map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.bed_code ? `[${b.bed_code}] ` : ""}
+                            {b.bed_label}
+                            {b.category_code ? ` (${b.category_code})` : ""} —{" "}
+                            {formatINR(b.monthly_rent)}/mo
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={moveUpdateRent}
+                      onChange={(e) => setMoveUpdateRent(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                    />
+                    <span>
+                      Update monthly rent to target bed charge
+                      {selectedTargetBed ? ` (${formatINR(selectedTargetBed.monthly_rent)}/mo)` : ""}
+                    </span>
+                  </label>
+
+                  <div className="flex gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setMoveSource(null)}
+                      className="btn-secondary flex-1"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={moving || !moveTargetBedId}
+                      className="btn-primary flex-1"
+                    >
+                      {moving ? "Moving..." : "Confirm Move"}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

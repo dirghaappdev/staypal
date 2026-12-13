@@ -22,10 +22,24 @@ export interface BedTenantSummary {
   status: string;
 }
 
+export interface BedCategory {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  default_rent: number;
+  color: string;
+  created_at: string;
+}
+
 export interface Bed {
   id: number;
   room_id: number;
+  bed_code: string | null;
   bed_label: string;
+  category_id: number | null;
+  category_code?: string | null;
+  category_name?: string | null;
   monthly_rent: number;
   status: BedStatus;
   occupant: BedTenantSummary | null;
@@ -51,7 +65,9 @@ export interface Room {
 
 export interface PgConfigBedInput {
   id?: number | null;
+  bed_code?: string | null;
   bed_label: string;
+  category_id?: number | null;
   monthly_rent: number;
 }
 
@@ -72,6 +88,7 @@ export interface PgConfigSummary {
   total_flats: number;
   total_beds: number;
   flats: Room[];
+  categories: BedCategory[];
 }
 
 export interface Tenant {
@@ -90,6 +107,7 @@ export interface Tenant {
   bed_id: number | null;
   room_snapshot: string | null;
   room_number: string | null;
+  bed_code?: string | null;
   bed_label: string | null;
   move_in_date: string;
   move_out_date: string | null;

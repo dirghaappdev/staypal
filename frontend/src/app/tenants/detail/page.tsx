@@ -687,7 +687,10 @@ function TenantDetailContent() {
                     .filter((b) => b.status === "available")
                     .map((b) => (
                       <option key={b.id} value={b.id}>
+                        {b.bed_code ? `[${b.bed_code}] ` : ""}
                         {b.bed_label}
+                        {b.category_code ? ` (${b.category_code})` : ""} —{" "}
+                        {formatINR(b.monthly_rent)}/mo
                       </option>
                     ))}
                 </select>

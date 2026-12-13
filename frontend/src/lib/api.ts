@@ -2,6 +2,7 @@ import { requireAuthenticatedUser, supabase } from "@/lib/supabase";
 import { getCurrentMonth, getTodayISO } from "@/lib/format";
 import type {
   Bed,
+  BedCategory,
   BedStatus,
   BedTenantSummary,
   DashboardSummary,
@@ -90,10 +91,22 @@ interface RawRoom {
   created_at: string;
 }
 
+interface RawBedCategory {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  default_rent: number | string;
+  color: string;
+  created_at: string;
+}
+
 interface RawBed {
   id: number;
   room_id: number;
+  bed_code: string | null;
   bed_label: string;
+  category_id: number | null;
   monthly_rent: number | string | null;
   status: BedStatus;
 }
@@ -152,7 +165,8 @@ function hydrateRooms(
     status: string;
     room_id: number | null;
     bed_id: number | null;
-  }>
+  }>,
+  categoryById: Map<number, RawBedCategory> = new Map()
 ): Room[] {
   const occupantByBed = new Map<number, BedTenantSummary>();
   for (const t of activeTenants) {
@@ -178,16 +192,21 @@ function hydrateRooms(
     const roomBeds = (bedsByRoom.get(r.id) || [])
       .slice()
       .sort((a, b) => a.id - b.id)
-      .map(
-        (b): Bed => ({
+      .map((b, idx): Bed => {
+        const cat = b.category_id != null ? categoryById.get(b.category_id) : undefined;
+        return {
           id: b.id,
           room_id: b.room_id,
+          bed_code: b.bed_code || `${r.room_number}-B${idx + 1}`,
           bed_label: b.bed_label,
+          category_id: b.category_id,
+          category_code: cat?.code || null,
+          category_name: cat?.name || null,
           monthly_rent: b.monthly_rent !== null ? Number(b.monthly_rent) : roomRent,
           status: b.status,
           occupant: occupantByBed.get(b.id) || null,
-        })
-      );
+        };
+      });
 
     return {
       id: r.id,
@@ -253,6 +272,7 @@ function hydrateTenants(
       bed_id: t.bed_id,
       room_snapshot: t.room_snapshot,
       room_number: room?.room_number || null,
+      bed_code: bed?.bed_code || null,
       bed_label: bed?.bed_label || null,
       move_in_date: t.move_in_date,
       move_out_date: t.move_out_date,
@@ -322,7 +342,9 @@ export const api = {
 
     const [roomsRes, bedsRes, tenantsRes, docsRes, paymentsRes] = await Promise.all([
       supabase.from("rooms").select("*"),
-      supabase.from("beds").select("id, room_id, bed_label, monthly_rent, status"),
+      supabase
+        .from("beds")
+        .select("id, room_id, bed_code, bed_label, category_id, monthly_rent, status"),
       supabase.from("tenants").select("*").order("created_at", { ascending: false }),
       supabase.from("tenant_documents").select("id, tenant_id"),
       supabase
@@ -440,6 +462,30 @@ export const api = {
       { room_number: "402", floor: "4th Floor", flat_type: "1bhk", sharing_type: "triple", total_beds: 3, monthly_rent: 6000, security_deposit: 11000, amenities: ["WiFi", "Wardrobe", "RO Water"] },
     ];
 
+    const { data: existingCatCheck } = await supabase
+      .from("bed_categories")
+      .select("id")
+      .limit(1);
+
+    let demoCategories: RawBedCategory[] = [];
+    if (!existingCatCheck || existingCatCheck.length === 0) {
+      const { data: insCats, error: catErr } = await supabase
+        .from("bed_categories")
+        .insert([
+          { owner_id: user.id, code: "A1", name: "Window AC Deluxe", description: "Corner window + AC", default_rent: 7500, color: "teal" },
+          { owner_id: user.id, code: "B1", name: "Attached Bath Pod", description: "En-suite bath access", default_rent: 7000, color: "indigo" },
+          { owner_id: user.id, code: "C1", name: "Balcony View", description: "Private balcony side", default_rent: 6500, color: "emerald" },
+          { owner_id: user.id, code: "D1", name: "Standard Hall", description: "Shared hall bed", default_rent: 6000, color: "amber" },
+          { owner_id: user.id, code: "E1", name: "Economy Twin", description: "Budget sharing bed", default_rent: 5500, color: "slate" },
+        ])
+        .select("*");
+      throwIfError(catErr, "Failed to create demo bed categories");
+      demoCategories = (insCats || []) as RawBedCategory[];
+    } else {
+      const { data: allCats } = await supabase.from("bed_categories").select("*");
+      demoCategories = (allCats || []) as RawBedCategory[];
+    }
+
     const { data: insertedRooms, error: roomInsertErr } = await supabase
       .from("rooms")
       .insert(roomsSpec.map((r) => ({ ...r, owner_id: user.id })))
@@ -450,16 +496,22 @@ export const api = {
     const bedInserts: Array<{
       owner_id: string;
       room_id: number;
+      bed_code: string;
       bed_label: string;
+      category_id: number | null;
       monthly_rent: number;
       status: BedStatus;
     }> = [];
     for (const room of createdRooms) {
       for (let idx = 0; idx < room.total_beds; idx += 1) {
+        const cat = demoCategories.length > 0 ? demoCategories[idx % demoCategories.length] : null;
+        const catCode = cat ? cat.code : "B";
         bedInserts.push({
           owner_id: user.id,
           room_id: room.id,
+          bed_code: `${room.room_number}-${catCode}-${idx + 1}`,
           bed_label: bedLabelForIndex(idx),
+          category_id: cat ? cat.id : null,
           monthly_rent: Number(room.monthly_rent) + (idx >= 2 ? 300 : 0),
           status: "available",
         });
@@ -635,25 +687,117 @@ export const api = {
     };
   },
 
+  // Bed Categories
+  listBedCategories: async (): Promise<BedCategory[]> => {
+    await requireAuthenticatedUser();
+    const { data, error } = await supabase
+      .from("bed_categories")
+      .select("*")
+      .order("id", { ascending: true });
+    throwIfError(error, "Failed to load bed categories");
+    return ((data || []) as RawBedCategory[]).map((c) => ({
+      id: c.id,
+      code: c.code,
+      name: c.name,
+      description: c.description,
+      default_rent: Number(c.default_rent),
+      color: c.color,
+      created_at: c.created_at,
+    }));
+  },
+
+  saveBedCategoriesBulk: async (
+    categories: Array<{
+      id?: number | null;
+      code: string;
+      name: string;
+      description?: string | null;
+      default_rent: number;
+      color?: string;
+    }>,
+    deletedCategoryIds: number[] = []
+  ): Promise<BedCategory[]> => {
+    const user = await requireAuthenticatedUser();
+    const seenCodes = new Set<string>();
+    for (const c of categories) {
+      const code = c.code.trim().toUpperCase();
+      if (!code) throw new Error("Every bed category must have a code (e.g. A1, B1).");
+      if (!c.name.trim()) throw new Error(`Category ${code} must have a name.`);
+      if (!c.default_rent || c.default_rent <= 0) {
+        throw new Error(`Category ${code} needs a default charge above ₹0.`);
+      }
+      if (seenCodes.has(code)) {
+        throw new Error(`Duplicate bed category code '${code}'.`);
+      }
+      seenCodes.add(code);
+    }
+
+    const incomingIds = new Set(
+      categories.map((c) => c.id).filter((id): id is number => id != null)
+    );
+    const toDelete = Array.from(new Set(deletedCategoryIds)).filter(
+      (id) => !incomingIds.has(id)
+    );
+    if (toDelete.length > 0) {
+      const { error: delErr } = await supabase
+        .from("bed_categories")
+        .delete()
+        .in("id", toDelete);
+      throwIfError(delErr, "Failed to remove deleted bed categories");
+    }
+
+    for (const c of categories) {
+      const payload = {
+        code: c.code.trim().toUpperCase(),
+        name: c.name.trim(),
+        description: c.description?.trim() || null,
+        default_rent: Number(c.default_rent),
+        color: c.color || "teal",
+      };
+      if (c.id != null) {
+        const { error: upErr } = await supabase
+          .from("bed_categories")
+          .update(payload)
+          .eq("id", c.id);
+        throwIfError(upErr, `Failed to update category ${payload.code}`);
+      } else {
+        const { error: insErr } = await supabase
+          .from("bed_categories")
+          .insert({ ...payload, owner_id: user.id });
+        throwIfError(insErr, `Failed to create category ${payload.code}`);
+      }
+    }
+
+    return api.listBedCategories();
+  },
+
   // Rooms & Beds
   listRooms: async (): Promise<Room[]> => {
     await requireAuthenticatedUser();
-    const [roomsRes, bedsRes, tenantsRes] = await Promise.all([
+    const [roomsRes, bedsRes, tenantsRes, catsRes] = await Promise.all([
       supabase
         .from("rooms")
         .select("*")
         .order("floor", { ascending: true })
         .order("room_number", { ascending: true }),
-      supabase.from("beds").select("id, room_id, bed_label, monthly_rent, status"),
+      supabase
+        .from("beds")
+        .select("id, room_id, bed_code, bed_label, category_id, monthly_rent, status"),
       supabase
         .from("tenants")
         .select("id, full_name, phone, status, room_id, bed_id")
         .in("status", ["active", "notice_period"]),
+      supabase.from("bed_categories").select("*"),
     ]);
 
     throwIfError(roomsRes.error, "Failed to load rooms");
     throwIfError(bedsRes.error, "Failed to load beds");
     throwIfError(tenantsRes.error, "Failed to load occupants");
+    throwIfError(catsRes.error, "Failed to load bed categories");
+
+    const catMap = new Map(
+      ((catsRes.data || []) as RawBedCategory[]).map((c) => [c.id, c])
+    );
 
     return hydrateRooms(
       (roomsRes.data || []) as RawRoom[],
@@ -665,7 +809,8 @@ export const api = {
         status: string;
         room_id: number | null;
         bed_id: number | null;
-      }>
+      }>,
+      catMap
     );
   },
 
@@ -680,7 +825,12 @@ export const api = {
     security_deposit: number;
     amenities: string[];
     notes?: string;
-    beds?: { bed_label: string; monthly_rent: number }[];
+    beds?: {
+      bed_code?: string | null;
+      bed_label: string;
+      category_id?: number | null;
+      monthly_rent: number;
+    }[];
   }): Promise<Room> => {
     const user = await requireAuthenticatedUser();
     const roomNum = payload.room_number.trim();
@@ -722,17 +872,21 @@ export const api = {
     const room = insertedRoom as RawRoom;
 
     const bedsToInsert = payload.beds?.length
-      ? payload.beds.map((b) => ({
+      ? payload.beds.map((b, idx) => ({
           owner_id: user.id,
           room_id: room.id,
+          bed_code: b.bed_code?.trim() || `${roomNum}-B${idx + 1}`,
           bed_label: b.bed_label.trim(),
+          category_id: b.category_id ?? null,
           monthly_rent: b.monthly_rent,
           status: "available" as BedStatus,
         }))
       : Array.from({ length: totalBeds }, (_, idx) => ({
           owner_id: user.id,
           room_id: room.id,
+          bed_code: `${roomNum}-B${idx + 1}`,
           bed_label: bedLabelForIndex(idx),
+          category_id: null,
           monthly_rent: payload.monthly_rent,
           status: "available" as BedStatus,
         }));
@@ -808,7 +962,9 @@ export const api = {
   updateBed: async (
     bedId: number,
     payload: {
+      bed_code?: string | null;
       bed_label?: string;
+      category_id?: number | null;
       monthly_rent?: number;
       status?: "available" | "maintenance";
     }
@@ -829,7 +985,9 @@ export const api = {
     }
 
     const updateFields: Record<string, unknown> = {};
+    if (payload.bed_code !== undefined) updateFields.bed_code = payload.bed_code?.trim() || null;
     if (payload.bed_label !== undefined) updateFields.bed_label = payload.bed_label.trim();
+    if (payload.category_id !== undefined) updateFields.category_id = payload.category_id;
     if (payload.monthly_rent !== undefined) updateFields.monthly_rent = payload.monthly_rent;
     if (payload.status !== undefined) updateFields.status = payload.status;
 
@@ -846,7 +1004,9 @@ export const api = {
     return {
       id: row.id,
       room_id: row.room_id,
+      bed_code: row.bed_code,
       bed_label: row.bed_label,
+      category_id: row.category_id,
       monthly_rent: row.monthly_rent !== null ? Number(row.monthly_rent) : fallbackRent,
       status: row.status,
       occupant: null,
@@ -855,13 +1015,17 @@ export const api = {
 
   // PG Configuration
   getPgConfig: async (): Promise<PgConfigSummary> => {
-    const flats = await api.listRooms();
+    const [flats, categories] = await Promise.all([
+      api.listRooms(),
+      api.listBedCategories(),
+    ]);
     const floors = new Set(flats.map((r) => r.floor));
     return {
       total_floors: floors.size,
       total_flats: flats.length,
       total_beds: flats.reduce((sum, r) => sum + r.total_beds, 0),
       flats,
+      categories,
     };
   },
 
@@ -871,6 +1035,7 @@ export const api = {
   }): Promise<PgConfigSummary> => {
     const user = await requireAuthenticatedUser();
     const seenNumbers = new Set<string>();
+    const seenBedCodes = new Set<string>();
     for (const flat of payload.flats) {
       const num = flat.room_number.trim();
       if (!num) throw new Error("Every flat must have a non-empty flat/room number.");
@@ -884,6 +1049,16 @@ export const api = {
       for (const b of flat.beds) {
         if (!b.bed_label.trim() || !b.monthly_rent || b.monthly_rent <= 0) {
           throw new Error(`Every bed in Flat ${num} needs a label and monthly cost > ₹0.`);
+        }
+        const code = b.bed_code?.trim();
+        if (code) {
+          const normalizedCode = code.toUpperCase();
+          if (seenBedCodes.has(normalizedCode)) {
+            throw new Error(
+              `Duplicate Bed ID '${code}'. Every bed in the PG must have a unique Bed ID.`
+            );
+          }
+          seenBedCodes.add(normalizedCode);
         }
       }
     }
@@ -984,16 +1159,22 @@ export const api = {
         const newBeds: Array<{
           owner_id: string;
           room_id: number;
+          bed_code: string;
           bed_label: string;
+          category_id: number | null;
           monthly_rent: number;
           status: BedStatus;
         }> = [];
-        for (const bedIn of flat.beds) {
+        for (let idx = 0; idx < flat.beds.length; idx += 1) {
+          const bedIn = flat.beds[idx];
+          const bedCode = bedIn.bed_code?.trim().toUpperCase() || `${num}-B${idx + 1}`;
           if (bedIn.id != null && existingBedsById.has(bedIn.id)) {
             const { error: upBedErr } = await supabase
               .from("beds")
               .update({
+                bed_code: bedCode,
                 bed_label: bedIn.bed_label.trim(),
+                category_id: bedIn.category_id ?? null,
                 monthly_rent: Number(bedIn.monthly_rent),
               })
               .eq("id", bedIn.id);
@@ -1002,7 +1183,9 @@ export const api = {
             newBeds.push({
               owner_id: user.id,
               room_id: flat.id,
+              bed_code: bedCode,
               bed_label: bedIn.bed_label.trim(),
+              category_id: bedIn.category_id ?? null,
               monthly_rent: Number(bedIn.monthly_rent),
               status: "available",
             });
@@ -1034,10 +1217,12 @@ export const api = {
 
         const roomId = (createdRoom as { id: number }).id;
         const { error: insBedsErr } = await supabase.from("beds").insert(
-          flat.beds.map((b) => ({
+          flat.beds.map((b, idx) => ({
             owner_id: user.id,
             room_id: roomId,
+            bed_code: b.bed_code?.trim().toUpperCase() || `${num}-B${idx + 1}`,
             bed_label: b.bed_label.trim(),
+            category_id: b.category_id ?? null,
             monthly_rent: Number(b.monthly_rent),
             status: "available" as BedStatus,
           }))
@@ -1070,7 +1255,9 @@ export const api = {
     const [tenantsRes, roomsRes, bedsRes, docsRes, paymentsRes] = await Promise.all([
       query,
       supabase.from("rooms").select("*"),
-      supabase.from("beds").select("id, room_id, bed_label, monthly_rent, status"),
+      supabase
+        .from("beds")
+        .select("id, room_id, bed_code, bed_label, category_id, monthly_rent, status"),
       supabase.from("tenant_documents").select("id, tenant_id"),
       supabase.from("rent_payments").select("tenant_id, amount_due, amount_paid, status"),
     ]);
@@ -1205,7 +1392,8 @@ export const api = {
       payload.security_deposit !== undefined
         ? payload.security_deposit
         : Number(room.security_deposit);
-    const roomSnapshot = `Room ${room.room_number} • ${bed.bed_label}`;
+    const bedDisplay = bed.bed_code ? `${bed.bed_code} (${bed.bed_label})` : bed.bed_label;
+    const roomSnapshot = `Room ${room.room_number} • ${bedDisplay}`;
 
     const { error: occBedErr } = await supabase
       .from("beds")
@@ -1360,10 +1548,13 @@ export const api = {
 
     const nextRent =
       newBed.monthly_rent !== null ? Number(newBed.monthly_rent) : Number(newRoom.monthly_rent);
+    const newBedDisplay = newBed.bed_code
+      ? `${newBed.bed_code} (${newBed.bed_label})`
+      : newBed.bed_label;
     const updateBody: Record<string, unknown> = {
       room_id: newRoom.id,
       bed_id: newBed.id,
-      room_snapshot: `Room ${newRoom.room_number} • ${newBed.bed_label}`,
+      room_snapshot: `Room ${newRoom.room_number} • ${newBedDisplay}`,
     };
     if (payload.update_rent_to_room_default) {
       updateBody.monthly_rent = nextRent;
@@ -1546,7 +1737,9 @@ export const api = {
       query,
       supabase.from("tenants").select("*"),
       supabase.from("rooms").select("*"),
-      supabase.from("beds").select("id, room_id, bed_label, monthly_rent, status"),
+      supabase
+        .from("beds")
+        .select("id, room_id, bed_code, bed_label, category_id, monthly_rent, status"),
     ]);
 
     throwIfError(paymentsRes.error, "Failed to load payments.");

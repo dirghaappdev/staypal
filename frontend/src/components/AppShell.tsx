@@ -282,7 +282,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               title="Configure PG floors, flats & bed pricing"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Configure PG</span>
+              <span>Setup PG</span>
             </Link>
             <button
               type="button"

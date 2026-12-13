@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
@@ -20,6 +21,7 @@ import { formatINR } from "@/lib/format";
 import type { DashboardSummary, Room } from "@/types";
 
 export default function DashboardPage() {
+  const router = useRouter();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,6 +35,10 @@ export default function DashboardPage() {
         api.getDashboard(),
         api.listRooms(),
       ]);
+      if (dashData.total_rooms === 0) {
+        router.replace("/configure?setup=1");
+        return;
+      }
       setSummary(dashData);
       setRooms(roomData);
     } catch (err) {
@@ -40,7 +46,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     loadData();
