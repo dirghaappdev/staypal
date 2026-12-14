@@ -53,7 +53,7 @@ Apply migrations sequentially via **Supabase CLI** (`supabase db push`) or the S
   - `/` (`page.tsx`): Manager overview dashboard (occupancy, rent collected, pending dues, KYC alerts). Auto-redirects to `/configure?setup=1` if `total_rooms === 0`.
   - `/configure` (`configure/page.tsx`): Mobile-first 3-step **Setup PG** wizard:
     1. *Categories*: Catchy bed tier tags (`BREEZE`, `HAVEN`, `SKYLINE`, `LOUNGE`, `COSY`, etc.) and default rents.
-    2. *Floors*: Floors, rooms per floor, beds per room (rotate tiers, all same tier, or **Custom mix per room** across multiple bed categories), room type (`studio`, `1bhk`, `2bhk`, `other`), and PG city (`MaharashtraCitySelect`).
+    2. *Floors*: Floors, rooms per floor, beds per room — either **Same on All Floors** or **Per-Floor Mix (1BHK / 2BHK)** with different flat counts per floor and per-flat-type default bed counts — plus bed category mixing (rotate tiers, custom mix per room, or single tier) and PG city (`MaharashtraCitySelect`).
     3. *Beds & Cost*: Single-floor pill tabs + accordion room cards with category mix badges, editable unique `bed_code`, per-bed category picker, and per-bed `monthly_rent`.
   - `/rooms` (`rooms/page.tsx`): Floor/room/bed inventory, multi-category bed summary pills per room, **Add Room** modal with per-bed category & rent mixing, quick **Assign**, and **Move Resident Bed** transfer modal (optionally updates rent to target bed charge).
   - `/tenants` (`tenants/page.tsx`): Resident list with status/KYC filters and search by name, phone, `bed_code`, `bed_label`, city, or bed category.

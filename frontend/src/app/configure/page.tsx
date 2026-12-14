@@ -63,6 +63,26 @@ interface DraftFlat {
 }
 
 type WizardStep = 1 | 2 | 3;
+type FloorMixSpec = Record<FlatType, number>;
+
+const FLAT_TYPES_ORDER: FlatType[] = ["studio", "1bhk", "2bhk", "other"];
+
+const DEFAULT_BEDS_PER_FLAT_TYPE: Record<FlatType, number> = {
+  studio: 2,
+  "1bhk": 3,
+  "2bhk": 5,
+  other: 2,
+};
+
+function makeFloorMixSpec(defaultType: FlatType, count: number): FloorMixSpec {
+  return {
+    studio: 0,
+    "1bhk": 0,
+    "2bhk": 0,
+    other: 0,
+    [defaultType]: Math.max(0, count),
+  };
+}
 
 const STARTER_CATEGORIES: Array<Omit<DraftBedCategory, "clientId" | "id">> = [
   {
@@ -291,6 +311,11 @@ function ConfigurePgContent() {
   const [showFloorChips, setShowFloorChips] = useState(false);
 
   const [flatsPerFloor, setFlatsPerFloor] = useState<number>(2);
+  const [layoutMode, setLayoutMode] = useState<"uniform" | "per_floor">("uniform");
+  const [bedsPerFlatType, setBedsPerFlatType] = useState<Record<FlatType, number>>(
+    DEFAULT_BEDS_PER_FLAT_TYPE
+  );
+  const [floorMixMap, setFloorMixMap] = useState<Record<string, FloorMixSpec>>({});
   const [generatorCategory, setGeneratorCategory] = useState<FlatType>("2bhk");
   const [generatorCustomLabel, setGeneratorCustomLabel] = useState("");
   const [generatorBedsPerFlat, setGeneratorBedsPerFlat] = useState<number>(4);
@@ -348,6 +373,28 @@ function ConfigurePgContent() {
         setActiveFloor(existingFloors[0]);
         const firstOnFloor = loadedFlats.find((f) => f.floor === existingFloors[0]);
         setExpandedFlatId(firstOnFloor?.clientId ?? null);
+
+        // Build per-floor flat mix snapshot from loaded flats
+        const initialMix: Record<string, FloorMixSpec> = {};
+        for (const fl of existingFloors) {
+          const spec: FloorMixSpec = { studio: 0, "1bhk": 0, "2bhk": 0, other: 0 };
+          for (const rf of loadedFlats.filter((f) => f.floor === fl)) {
+            spec[rf.flat_type] = (spec[rf.flat_type] || 0) + 1;
+          }
+          initialMix[fl] = spec;
+        }
+        setFloorMixMap(initialMix);
+
+        // Auto-select Per-Floor Mix mode when floors differ in room count or flat types
+        const floorSignatures = new Set(
+          existingFloors.map((fl) =>
+            FLAT_TYPES_ORDER.map((t) => `${t}:${initialMix[fl][t]}`).join("|")
+          )
+        );
+        if (floorSignatures.size > 1) {
+          setLayoutMode("per_floor");
+        }
+
         // Jump straight to step 3 if already configured and not initial setup
         if (!isInitialSetupFlow) {
           setStep(3);
@@ -556,16 +603,27 @@ function ConfigurePgContent() {
   const createDraftFlat = (
     floor: string,
     existingNumbers: Set<string>,
-    usedBedCodes: Set<string>
+    usedBedCodes: Set<string>,
+    overrideFlatType?: FlatType,
+    overrideBedsCount?: number
   ): DraftFlat => {
-    const flatType = generatorCategory;
-    const bedsCount = Math.max(1, Math.min(20, generatorBedsPerFlat || 1));
-    const deposit = Math.max(0, generatorDeposit || 0);
+    const flatType = overrideFlatType ?? generatorCategory;
+    const bedsCount = Math.max(
+      1,
+      Math.min(20, overrideBedsCount ?? generatorBedsPerFlat ?? 1)
+    );
+    const deposit = overrideFlatType
+      ? FLAT_CATEGORY_PRESETS[flatType].deposit
+      : Math.max(0, generatorDeposit || 0);
     const roomNum = nextFlatNumber(floor, existingNumbers);
     existingNumbers.add(roomNum);
 
     const bedsSpecCats: DraftBedCategory[] = [];
-    if (generatorBedCategoryClientId === "mix" && categories.length > 0) {
+    if (
+      generatorBedCategoryClientId === "mix" &&
+      categories.length > 0 &&
+      overrideBedsCount === undefined
+    ) {
       for (const c of categories) {
         const count = Math.max(0, Number(categoryMixCounts[c.clientId] || 0));
         for (let k = 0; k < count; k += 1) {
@@ -579,7 +637,7 @@ function ConfigurePgContent() {
       const chosenCat =
         bedsSpecCats.length > 0
           ? bedsSpecCats[idx]
-          : generatorBedCategoryClientId === "auto"
+          : generatorBedCategoryClientId === "auto" || generatorBedCategoryClientId === "mix"
           ? categories[idx % Math.max(1, categories.length)]
           : categories.find((c) => c.clientId === generatorBedCategoryClientId) ||
             categories[0];
@@ -613,6 +671,71 @@ function ConfigurePgContent() {
     };
   };
 
+  const getFloorMix = useCallback(
+    (fl: string): FloorMixSpec =>
+      floorMixMap[fl] || makeFloorMixSpec(generatorCategory, flatsPerFloor),
+    [floorMixMap, generatorCategory, flatsPerFloor]
+  );
+
+  const handleSwitchLayoutMode = (nextMode: "uniform" | "per_floor") => {
+    setLayoutMode(nextMode);
+    if (nextMode === "per_floor") {
+      setFloorMixMap((prev) => {
+        const next: Record<string, FloorMixSpec> = { ...prev };
+        for (const fl of selectedFloors) {
+          if (!next[fl]) {
+            const onFloor = flats.filter((f) => f.floor === fl);
+            if (onFloor.length > 0) {
+              const spec = makeFloorMixSpec(generatorCategory, 0);
+              for (const rf of onFloor) {
+                spec[rf.flat_type] = (spec[rf.flat_type] || 0) + 1;
+              }
+              next[fl] = spec;
+            } else {
+              next[fl] = makeFloorMixSpec(generatorCategory, flatsPerFloor);
+            }
+          }
+        }
+        return next;
+      });
+    }
+  };
+
+  const handleUpdateFloorMixCount = (fl: string, ft: FlatType, nextCount: number) => {
+    const clamped = Math.max(0, Math.min(25, nextCount));
+    setFloorMixMap((prev) => ({
+      ...prev,
+      [fl]: {
+        ...(prev[fl] || makeFloorMixSpec(generatorCategory, flatsPerFloor)),
+        [ft]: clamped,
+      },
+    }));
+  };
+
+  const handleCopyFloorMixToAll = (sourceFloor: string) => {
+    const source = getFloorMix(sourceFloor);
+    setFloorMixMap((prev) => {
+      const next = { ...prev };
+      for (const fl of selectedFloors) {
+        next[fl] = { ...source };
+      }
+      return next;
+    });
+  };
+
+  const plannedRoomsTotal = useMemo(() => {
+    if (layoutMode === "uniform") {
+      return selectedFloors.length * flatsPerFloor;
+    }
+    return selectedFloors.reduce((total, fl) => {
+      const mix = getFloorMix(fl);
+      return (
+        total +
+        FLAT_TYPES_ORDER.reduce((sum, ft) => sum + (mix[ft] || 0), 0)
+      );
+    }, 0);
+  }, [layoutMode, selectedFloors, flatsPerFloor, getFloorMix]);
+
   const handleGenerateAndContinue = () => {
     setError(null);
     setSuccessMsg(null);
@@ -621,30 +744,127 @@ function ConfigurePgContent() {
       return;
     }
 
-    const perFloorTarget = Math.max(1, Math.min(25, Number(flatsPerFloor) || 1));
     const workingFlats = [...flats];
     const newlyDeletedIds = [...deletedFlatIds];
     const existingNumbers = new Set(workingFlats.map((f) => f.room_number.trim()));
     const usedBedCodes = collectUsedBedCodes(workingFlats);
 
-    for (const fl of selectedFloors) {
-      const onFloor = workingFlats.filter((f) => f.floor === fl);
-      if (onFloor.length < perFloorTarget) {
-        const needed = perFloorTarget - onFloor.length;
-        for (let i = 0; i < needed; i += 1) {
-          workingFlats.push(createDraftFlat(fl, existingNumbers, usedBedCodes));
+    if (layoutMode === "uniform") {
+      const perFloorTarget = Math.max(1, Math.min(25, Number(flatsPerFloor) || 1));
+      for (const fl of selectedFloors) {
+        const onFloor = workingFlats.filter((f) => f.floor === fl);
+        if (onFloor.length < perFloorTarget) {
+          const needed = perFloorTarget - onFloor.length;
+          for (let i = 0; i < needed; i += 1) {
+            workingFlats.push(createDraftFlat(fl, existingNumbers, usedBedCodes));
+          }
+        } else if (onFloor.length > perFloorTarget) {
+          let toTrim = onFloor.length - perFloorTarget;
+          for (let i = workingFlats.length - 1; i >= 0 && toTrim > 0; i -= 1) {
+            const candidate = workingFlats[i];
+            if (
+              candidate.floor === fl &&
+              !candidate.beds.some((b) => b.status === "occupied")
+            ) {
+              if (candidate.id !== null) newlyDeletedIds.push(candidate.id);
+              workingFlats.splice(i, 1);
+              toTrim -= 1;
+            }
+          }
         }
-      } else if (onFloor.length > perFloorTarget) {
-        let toTrim = onFloor.length - perFloorTarget;
-        for (let i = workingFlats.length - 1; i >= 0 && toTrim > 0; i -= 1) {
-          const candidate = workingFlats[i];
-          if (
-            candidate.floor === fl &&
-            !candidate.beds.some((b) => b.status === "occupied")
-          ) {
-            if (candidate.id !== null) newlyDeletedIds.push(candidate.id);
-            workingFlats.splice(i, 1);
-            toTrim -= 1;
+      }
+    } else {
+      if (plannedRoomsTotal === 0) {
+        setError("Add at least 1 flat across your floors before generating.");
+        return;
+      }
+
+      for (const fl of selectedFloors) {
+        const mix = getFloorMix(fl);
+        const remainingDesired: FloorMixSpec = { ...mix };
+        const onFloor = workingFlats.filter((f) => f.floor === fl);
+
+        const occupied = onFloor.filter((f) => f.beds.some((b) => b.status === "occupied"));
+        const unoccupied = onFloor.filter((f) => !f.beds.some((b) => b.status === "occupied"));
+
+        for (const occ of occupied) {
+          if (remainingDesired[occ.flat_type] > 0) {
+            remainingDesired[occ.flat_type] -= 1;
+          }
+        }
+
+        const desiredQueue: FlatType[] = [];
+        for (const ft of FLAT_TYPES_ORDER) {
+          for (let k = 0; k < (remainingDesired[ft] || 0); k += 1) {
+            desiredQueue.push(ft);
+          }
+        }
+
+        // Pair exact flat_type matches in unoccupied flats first
+        const unmatchedSlots: FlatType[] = [];
+        const reusableUnoccupied = [...unoccupied];
+        for (const targetType of desiredQueue) {
+          const matchIdx = reusableUnoccupied.findIndex((f) => f.flat_type === targetType);
+          if (matchIdx >= 0) {
+            reusableUnoccupied.splice(matchIdx, 1);
+          } else {
+            unmatchedSlots.push(targetType);
+          }
+        }
+
+        // Repurpose remaining unoccupied flats on this floor cleanly
+        for (const targetType of unmatchedSlots) {
+          const targetBedsCount = Math.max(
+            1,
+            Math.min(20, bedsPerFlatType[targetType] || FLAT_CATEGORY_PRESETS[targetType].beds)
+          );
+          const candidate = reusableUnoccupied.shift();
+          if (candidate) {
+            const idxInWorking = workingFlats.findIndex(
+              (f) => f.clientId === candidate.clientId
+            );
+            if (idxInWorking >= 0) {
+              for (const b of candidate.beds) {
+                usedBedCodes.delete(b.bed_code.trim().toUpperCase());
+              }
+              const freshBeds = createDraftFlat(
+                fl,
+                new Set([candidate.room_number]),
+                usedBedCodes,
+                targetType,
+                targetBedsCount
+              ).beds;
+              workingFlats[idxInWorking] = {
+                ...candidate,
+                flat_type: targetType,
+                flat_type_label: targetType === "other" ? generatorCustomLabel : "",
+                security_deposit: FLAT_CATEGORY_PRESETS[targetType].deposit,
+                beds: freshBeds,
+              };
+            }
+          } else {
+            workingFlats.push(
+              createDraftFlat(
+                fl,
+                existingNumbers,
+                usedBedCodes,
+                targetType,
+                targetBedsCount
+              )
+            );
+          }
+        }
+
+        // Remove any surplus unoccupied flats on this floor
+        if (reusableUnoccupied.length > 0) {
+          const removeClientIds = new Set(reusableUnoccupied.map((r) => r.clientId));
+          for (let i = workingFlats.length - 1; i >= 0; i -= 1) {
+            if (removeClientIds.has(workingFlats[i].clientId)) {
+              if (workingFlats[i].id !== null) {
+                newlyDeletedIds.push(workingFlats[i].id as number);
+              }
+              workingFlats.splice(i, 1);
+            }
           }
         }
       }
@@ -654,7 +874,9 @@ function ConfigurePgContent() {
     setDeletedFlatIds(newlyDeletedIds);
     setDirty(true);
 
-    const firstFloor = selectedFloors[0];
+    const firstFloor =
+      selectedFloors.find((fl) => workingFlats.some((f) => f.floor === fl)) ||
+      selectedFloors[0];
     setActiveFloor(firstFloor);
     const firstRoom = workingFlats.find((f) => f.floor === firstFloor);
     setExpandedFlatId(firstRoom?.clientId ?? null);
@@ -1162,8 +1384,34 @@ function ConfigurePgContent() {
               />
             </div>
 
-            {/* Steppers: Floors & Rooms/Floor & Beds/Room */}
-            <div className="grid grid-cols-3 gap-2">
+            {/* Floor Setup Mode Toggle */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => handleSwitchLayoutMode("uniform")}
+                className={`rounded-lg py-2 text-xs font-bold transition ${
+                  layoutMode === "uniform"
+                    ? "bg-white text-teal-800 shadow-sm"
+                    : "text-slate-600"
+                }`}
+              >
+                Same on All Floors
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchLayoutMode("per_floor")}
+                className={`rounded-lg py-2 text-xs font-bold transition ${
+                  layoutMode === "per_floor"
+                    ? "bg-white text-teal-800 shadow-sm"
+                    : "text-slate-600"
+                }`}
+              >
+                Per-Floor Mix (1BHK / 2BHK)
+              </button>
+            </div>
+
+            {/* Steppers: Floors & Rooms/Floor & Beds/Room (or Floors stepper in Per-Floor mode) */}
+            <div className={layoutMode === "uniform" ? "grid grid-cols-3 gap-2" : "grid grid-cols-1 gap-2"}>
               <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 text-center">
                 <span className="block text-[11px] font-semibold text-slate-500">Floors</span>
                 <div className="mt-1.5 flex items-center justify-between gap-1">
@@ -1191,55 +1439,59 @@ function ConfigurePgContent() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 text-center">
-                <span className="block text-[11px] font-semibold text-slate-500">
-                  Rooms/Flr
-                </span>
-                <div className="mt-1.5 flex items-center justify-between gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setFlatsPerFloor((v) => Math.max(1, v - 1))}
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
-                  >
-                    <Minus className="h-3.5 w-3.5" />
-                  </button>
-                  <span className="font-mono text-base font-bold text-slate-900">
-                    {flatsPerFloor}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setFlatsPerFloor((v) => Math.min(25, v + 1))}
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
+              {layoutMode === "uniform" && (
+                <>
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 text-center">
+                    <span className="block text-[11px] font-semibold text-slate-500">
+                      Rooms/Flr
+                    </span>
+                    <div className="mt-1.5 flex items-center justify-between gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setFlatsPerFloor((v) => Math.max(1, v - 1))}
+                        className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="font-mono text-base font-bold text-slate-900">
+                        {flatsPerFloor}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setFlatsPerFloor((v) => Math.min(25, v + 1))}
+                        className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 text-center">
-                <span className="block text-[11px] font-semibold text-slate-500">
-                  Beds/Room
-                </span>
-                <div className="mt-1.5 flex items-center justify-between gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setGeneratorBedsPerFlat((v) => Math.max(1, v - 1))}
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
-                  >
-                    <Minus className="h-3.5 w-3.5" />
-                  </button>
-                  <span className="font-mono text-base font-bold text-slate-900">
-                    {generatorBedsPerFlat}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setGeneratorBedsPerFlat((v) => Math.min(20, v + 1))}
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 text-center">
+                    <span className="block text-[11px] font-semibold text-slate-500">
+                      Beds/Room
+                    </span>
+                    <div className="mt-1.5 flex items-center justify-between gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setGeneratorBedsPerFlat((v) => Math.max(1, v - 1))}
+                        className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <span className="font-mono text-base font-bold text-slate-900">
+                        {generatorBedsPerFlat}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setGeneratorBedsPerFlat((v) => Math.min(20, v + 1))}
+                        className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2.5">
@@ -1299,36 +1551,168 @@ function ConfigurePgContent() {
               </div>
             )}
 
-            {/* Room Type & Default Bed Category */}
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-700">
-                Default Flat / Room Category
-              </label>
-              <div className="grid grid-cols-4 gap-1.5">
-                {(["studio", "1bhk", "2bhk", "other"] as FlatType[]).map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => handleGeneratorCategoryChange(cat)}
-                    className={`rounded-xl border py-2 text-xs font-bold transition active:scale-95 ${
-                      generatorCategory === cat
-                        ? "border-teal-700 bg-teal-700 text-white"
-                        : "border-slate-200 bg-slate-50 text-slate-700"
-                    }`}
-                  >
-                    {FLAT_TYPE_LABELS[cat]}
-                  </button>
-                ))}
+            {/* Room Type (Uniform) OR Per-Floor Flat Mix Cards */}
+            {layoutMode === "uniform" ? (
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Default Flat / Room Category
+                </label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {FLAT_TYPES_ORDER.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => handleGeneratorCategoryChange(cat)}
+                      className={`rounded-xl border py-2 text-xs font-bold transition active:scale-95 ${
+                        generatorCategory === cat
+                          ? "border-teal-700 bg-teal-700 text-white"
+                          : "border-slate-200 bg-slate-50 text-slate-700"
+                      }`}
+                    >
+                      {FLAT_TYPE_LABELS[cat]}
+                    </button>
+                  ))}
+                </div>
+                {generatorCategory === "other" && (
+                  <input
+                    value={generatorCustomLabel}
+                    onChange={(e) => setGeneratorCustomLabel(e.target.value)}
+                    placeholder="Custom type (e.g. 3BHK, Dorm)"
+                    className="input-field min-h-[38px] text-xs"
+                  />
+                )}
               </div>
-              {generatorCategory === "other" && (
-                <input
-                  value={generatorCustomLabel}
-                  onChange={(e) => setGeneratorCustomLabel(e.target.value)}
-                  placeholder="Custom type (e.g. 3BHK, Dorm)"
-                  className="input-field min-h-[38px] text-xs"
-                />
-              )}
-            </div>
+            ) : (
+              <div className="space-y-3">
+                {/* Default Beds per Flat Type */}
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                  <div>
+                    <p className="text-xs font-bold text-slate-800">
+                      Default Beds per Flat Type
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Set starting beds per flat type (you can also tweak any individual room in Step 3).
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                    {FLAT_TYPES_ORDER.map((ft) => (
+                      <div
+                        key={ft}
+                        className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-2.5 py-1.5"
+                      >
+                        <span className="text-[11px] font-bold text-slate-700">
+                          {FLAT_TYPE_LABELS[ft]}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBedsPerFlatType((prev) => ({
+                                ...prev,
+                                [ft]: Math.max(1, prev[ft] - 1),
+                              }))
+                            }
+                            className="rounded border border-slate-200 p-0.5 text-slate-600"
+                          >
+                            <Minus className="h-3 w-3" />
+                          </button>
+                          <span className="w-4 text-center font-mono text-xs font-bold text-slate-900">
+                            {bedsPerFlatType[ft]}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBedsPerFlatType((prev) => ({
+                                ...prev,
+                                [ft]: Math.min(20, prev[ft] + 1),
+                              }))
+                            }
+                            className="rounded border border-slate-200 p-0.5 text-slate-600"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Floor-by-Floor Flat Type Mix */}
+                <div className="space-y-2">
+                  {selectedFloors.map((fl, flIdx) => {
+                    const mix = getFloorMix(fl);
+                    const totalOnFloor = FLAT_TYPES_ORDER.reduce(
+                      (sum, ft) => sum + (mix[ft] || 0),
+                      0
+                    );
+                    const bedsOnFloor = FLAT_TYPES_ORDER.reduce(
+                      (sum, ft) => sum + (mix[ft] || 0) * (bedsPerFlatType[ft] || 1),
+                      0
+                    );
+                    return (
+                      <div
+                        key={fl}
+                        className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-bold text-slate-900">{fl}</span>
+                            <span className="ml-2 text-[11px] text-slate-500">
+                              {totalOnFloor} flat{totalOnFloor === 1 ? "" : "s"} • {bedsOnFloor}{" "}
+                              beds
+                            </span>
+                          </div>
+                          {flIdx === 0 && selectedFloors.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyFloorMixToAll(fl)}
+                              className="text-[11px] font-bold text-teal-700 hover:underline"
+                            >
+                              Copy to all floors
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {FLAT_TYPES_ORDER.map((ft) => (
+                            <div
+                              key={ft}
+                              className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-2.5 py-1.5"
+                            >
+                              <span className="text-xs font-semibold text-slate-700">
+                                {FLAT_TYPE_LABELS[ft]}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateFloorMixCount(fl, ft, (mix[ft] || 0) - 1)
+                                  }
+                                  className="rounded-md border border-slate-200 p-1 text-slate-600 active:scale-95"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <span className="w-4 text-center font-mono text-xs font-bold text-slate-900">
+                                  {mix[ft] || 0}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateFloorMixCount(fl, ft, (mix[ft] || 0) + 1)
+                                  }
+                                  className="rounded-md border border-slate-200 p-1 text-slate-600 active:scale-95"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
@@ -1470,7 +1854,7 @@ function ConfigurePgContent() {
               className="btn-primary flex-[2] py-3.5 text-sm shadow-md"
             >
               <Sparkles className="h-4 w-4" />
-              Generate {selectedFloors.length * flatsPerFloor} Rooms &amp; Next
+              Generate {plannedRoomsTotal} Rooms &amp; Next
             </button>
           </div>
           {flats.length > 0 && (
