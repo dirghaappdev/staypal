@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   BedDouble,
-  Building2,
   Database,
   Eye,
   EyeOff,
@@ -19,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { StaypalLogo } from "@/components/StaypalLogo";
 import {
   SUPABASE_URL,
   clearManagerSessionToken,
@@ -40,6 +40,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isPayPage = pathname === "/pay" || pathname.startsWith("/pay/");
 
   const [authLoading, setAuthLoading] = useState(!isPayPage);
+  const [splashDone, setSplashDone] = useState(isPayPage);
   const [unlocked, setUnlocked] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
 
@@ -74,9 +75,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (isPayPage) {
       setAuthLoading(false);
+      setSplashDone(true);
       return;
     }
     checkSession();
+    const timer = setTimeout(() => {
+      setSplashDone(true);
+    }, 1150);
+    return () => clearTimeout(timer);
   }, [isPayPage, checkSession]);
 
   const handlePinSubmit = async (e: React.FormEvent) => {
@@ -147,16 +153,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return <div className="min-h-screen bg-slate-100/90">{children}</div>;
   }
 
-  if (authLoading) {
+  if (authLoading || !splashDone) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-100/90 p-4">
-        <div className="app-card w-full max-w-sm p-6 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-700 text-white">
-            <Building2 className="h-6 w-6" />
-          </div>
-          <p className="mt-3 text-sm font-bold text-slate-900">Connecting to Staypal...</p>
-          <p className="mt-1 text-xs text-slate-500">Checking PG Manager session</p>
-        </div>
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-slate-50 via-white to-teal-50/40 p-4">
+        <StaypalLogo animated size="lg" />
       </div>
     );
   }
@@ -166,9 +166,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-screen items-center justify-center bg-slate-100/90 p-4">
         <div className="app-card w-full max-w-sm p-6 sm:p-8">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-600 to-teal-800 text-white shadow-sm">
-              <Building2 className="h-5 w-5" />
-            </div>
+            <StaypalLogo size="md" showWordmark={false} />
             <div>
               <h1 className="text-lg font-bold tracking-tight text-slate-900">Staypal</h1>
               <p className="text-xs text-slate-500">PG Admin / Manager Access</p>
@@ -250,9 +248,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-4xl items-center justify-between px-4 sm:px-6">
           <Link href="/" className="flex items-center gap-3 active:opacity-80">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-600 to-teal-800 text-white shadow-sm">
-              <Building2 className="h-5 w-5" />
-            </div>
+            <StaypalLogo size="sm" showWordmark={false} />
             <div>
               <span className="block text-base font-bold tracking-tight text-slate-900">
                 Staypal

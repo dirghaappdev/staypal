@@ -1055,7 +1055,7 @@ function ConfigurePgContent() {
                   key={cat.clientId}
                   className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3"
                 >
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <input
                       value={cat.code}
                       onChange={(e) =>
@@ -1065,17 +1065,18 @@ function ConfigurePgContent() {
                       }
                       placeholder="BREEZE"
                       aria-label="Category tag"
-                      className="w-24 shrink-0 rounded-xl border border-teal-200 bg-white px-2 py-2 text-center font-mono text-xs font-bold uppercase text-teal-800 focus:border-teal-600 focus:outline-none"
+                      className="order-1 w-28 shrink-0 rounded-xl border border-teal-200 bg-white px-2.5 py-2 text-center font-mono text-xs font-bold uppercase text-teal-800 focus:border-teal-600 focus:outline-none"
                     />
                     <input
                       value={cat.name}
                       onChange={(e) =>
                         handleUpdateCategory(cat.clientId, { name: e.target.value })
                       }
-                      placeholder="Category name"
-                      className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
+                      placeholder="Category name (e.g. Window AC Deluxe)"
+                      aria-label="Category name"
+                      className="order-4 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none sm:order-2 sm:min-w-0 sm:w-auto sm:flex-1"
                     />
-                    <div className="flex items-center gap-0.5 rounded-xl border border-slate-200 bg-white px-2 py-1.5">
+                    <div className="order-2 ml-auto flex items-center gap-0.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 sm:order-3 sm:ml-0">
                       <span className="text-[11px] text-slate-400">₹</span>
                       <input
                         type="number"
@@ -1093,7 +1094,7 @@ function ConfigurePgContent() {
                     <button
                       type="button"
                       onClick={() => handleRemoveCategory(cat.clientId)}
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      className="order-3 rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 sm:order-4"
                       title="Delete category"
                     >
                       <Trash2 className="h-4 w-4" />
