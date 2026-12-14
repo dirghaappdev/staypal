@@ -5,22 +5,25 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   BedDouble,
-  Building2,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Database,
   Layers,
   Lock,
   Minus,
   Plus,
   Save,
-  SlidersHorizontal,
   Sparkles,
   Tag,
   Trash2,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { FLAT_TYPE_LABELS, formatINR } from "@/lib/format";
+import { FLAT_TYPE_LABELS, formatINR, getFlatTypeDisplay } from "@/lib/format";
 import type { BedCategory, BedStatus, BedTenantSummary, FlatType, Room } from "@/types";
 
 interface DraftBedCategory {
@@ -57,6 +60,8 @@ interface DraftFlat {
   notes: string;
   beds: DraftBed[];
 }
+
+type WizardStep = 1 | 2 | 3;
 
 const STARTER_CATEGORIES: Array<Omit<DraftBedCategory, "clientId" | "id">> = [
   {
@@ -253,9 +258,9 @@ function ConfigurePgContent() {
   const searchParams = useSearchParams();
   const isInitialSetupFlow = searchParams.get("setup") === "1";
 
+  const [step, setStep] = useState<WizardStep>(1);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [savingCategories, setSavingCategories] = useState(false);
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -265,12 +270,12 @@ function ConfigurePgContent() {
   const [deletedCategoryIds, setDeletedCategoryIds] = useState<number[]>([]);
   const [categoriesDirty, setCategoriesDirty] = useState(false);
 
-  // Step 2: Floors & Flats per Floor
+  // Step 2: Floors & Rooms per Floor
   const [floorCount, setFloorCount] = useState<number>(2);
   const [includeGroundFloor, setIncludeGroundFloor] = useState<boolean>(false);
   const [selectedFloors, setSelectedFloors] = useState<string[]>(["1st Floor", "2nd Floor"]);
   const [customFloorInput, setCustomFloorInput] = useState("");
-  const [activeFloorTab, setActiveFloorTab] = useState<string>("all");
+  const [showFloorChips, setShowFloorChips] = useState(false);
 
   const [flatsPerFloor, setFlatsPerFloor] = useState<number>(2);
   const [generatorCategory, setGeneratorCategory] = useState<FlatType>("2bhk");
@@ -279,10 +284,12 @@ function ConfigurePgContent() {
   const [generatorBedCategoryClientId, setGeneratorBedCategoryClientId] = useState<string>("auto");
   const [generatorDeposit, setGeneratorDeposit] = useState<number>(12000);
 
-  // Step 3: Flats & Beds
+  // Step 3: Flats & Beds (Mobile Accordion + Single-Floor Focus)
   const [flats, setFlats] = useState<DraftFlat[]>([]);
   const [deletedFlatIds, setDeletedFlatIds] = useState<number[]>([]);
   const [dirty, setDirty] = useState(false);
+  const [activeFloor, setActiveFloor] = useState<string>("1st Floor");
+  const [expandedFlatId, setExpandedFlatId] = useState<string | null>(null);
   const [bulkRentInputs, setBulkRentInputs] = useState<Record<string, string>>({});
 
   const loadConfig = useCallback(async () => {
@@ -320,18 +327,27 @@ function ConfigurePgContent() {
         setFloorCount(existingFloors.length);
         setIncludeGroundFloor(existingFloors.some((f) => f.toLowerCase().includes("ground")));
         setFlatsPerFloor(Math.max(1, Math.round(loadedFlats.length / existingFloors.length)));
+        setActiveFloor(existingFloors[0]);
+        const firstOnFloor = loadedFlats.find((f) => f.floor === existingFloors[0]);
+        setExpandedFlatId(firstOnFloor?.clientId ?? null);
+        // Jump straight to step 3 if already configured and not initial setup
+        if (!isInitialSetupFlow) {
+          setStep(3);
+        }
       } else {
         setSelectedFloors(["1st Floor", "2nd Floor"]);
         setFloorCount(2);
         setIncludeGroundFloor(false);
         setFlatsPerFloor(2);
+        setActiveFloor("1st Floor");
+        setStep(1);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load PG configuration.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isInitialSetupFlow]);
 
   useEffect(() => {
     loadConfig();
@@ -347,24 +363,28 @@ function ConfigurePgContent() {
       generated.push(ordinalFloor(withGround ? i : i + 1));
     }
 
-    // Preserve any floors that already have flats
     const floorsWithFlats = flats.map((f) => f.floor);
-    setSelectedFloors(sortFloors(Array.from(new Set([...generated, ...floorsWithFlats]))));
+    const nextFloors = sortFloors(Array.from(new Set([...generated, ...floorsWithFlats])));
+    setSelectedFloors(nextFloors);
+    if (!nextFloors.includes(activeFloor) && nextFloors.length > 0) {
+      setActiveFloor(nextFloors[0]);
+    }
   };
 
   const toggleFloor = (floorName: string) => {
     const hasFlatsOnFloor = flats.some((f) => f.floor === floorName);
     if (selectedFloors.includes(floorName)) {
       if (hasFlatsOnFloor) {
-        setError(`Remove flats on "${floorName}" first before unselecting that floor.`);
+        setError(`Remove rooms on "${floorName}" first before unselecting that floor.`);
         return;
       }
       if (selectedFloors.length <= 1) {
         setError("At least one floor must be selected.");
         return;
       }
-      setSelectedFloors((prev) => prev.filter((f) => f !== floorName));
-      if (activeFloorTab === floorName) setActiveFloorTab("all");
+      const next = selectedFloors.filter((f) => f !== floorName);
+      setSelectedFloors(next);
+      if (activeFloor === floorName && next.length > 0) setActiveFloor(next[0]);
     } else {
       setError(null);
       setSelectedFloors((prev) => sortFloors([...prev, floorName]));
@@ -424,7 +444,6 @@ function ConfigurePgContent() {
       setDeletedCategoryIds((prev) => [...prev, target.id as number]);
     }
     setCategories((prev) => prev.filter((c) => c.clientId !== clientId));
-    // Unlink any draft beds pointing to this category
     setFlats((prev) =>
       prev.map((f) => ({
         ...f,
@@ -452,7 +471,6 @@ function ConfigurePgContent() {
     );
 
     const nextDrafts = saved.map(dbCatToDraft);
-    // Map old clientId -> new DB id/clientId by code so draft beds stay linked
     const byCode = new Map(nextDrafts.map((c) => [c.code.toUpperCase(), c]));
     const oldClientToCode = new Map(
       categories.map((c) => [c.clientId, c.code.trim().toUpperCase()])
@@ -483,17 +501,17 @@ function ConfigurePgContent() {
     return nextDrafts;
   };
 
-  const handleSaveCategoriesOnly = async () => {
+  const handleSaveCategoriesAndNext = async () => {
     setError(null);
     setSuccessMsg(null);
     try {
-      setSavingCategories(true);
-      const saved = await persistCategories();
-      setSuccessMsg(`Saved ${saved.length} bed categories.`);
+      setSaving(true);
+      await persistCategories();
+      setStep(2);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save bed categories.");
     } finally {
-      setSavingCategories(false);
+      setSaving(false);
     }
   };
 
@@ -561,7 +579,7 @@ function ConfigurePgContent() {
     };
   };
 
-  const handleGenerateLayout = () => {
+  const handleGenerateAndContinue = () => {
     setError(null);
     setSuccessMsg(null);
     if (selectedFloors.length === 0) {
@@ -601,6 +619,12 @@ function ConfigurePgContent() {
     setFlats(workingFlats);
     setDeletedFlatIds(newlyDeletedIds);
     setDirty(true);
+
+    const firstFloor = selectedFloors[0];
+    setActiveFloor(firstFloor);
+    const firstRoom = workingFlats.find((f) => f.floor === firstFloor);
+    setExpandedFlatId(firstRoom?.clientId ?? null);
+    setStep(3);
   };
 
   const handleAddSingleFlat = (floor: string) => {
@@ -610,6 +634,7 @@ function ConfigurePgContent() {
     const usedBedCodes = collectUsedBedCodes(flats);
     const created = createDraftFlat(floor, existingNumbers, usedBedCodes);
     setFlats((prev) => [...prev, created]);
+    setExpandedFlatId(created.clientId);
     setDirty(true);
   };
 
@@ -617,7 +642,7 @@ function ConfigurePgContent() {
     const target = flats.find((f) => f.clientId === clientId);
     if (!target) return;
     if (target.beds.some((b) => b.status === "occupied")) {
-      setError(`Cannot remove Flat ${target.room_number} while it has occupied beds.`);
+      setError(`Cannot remove Room ${target.room_number} while it has occupied beds.`);
       return;
     }
     setError(null);
@@ -625,6 +650,7 @@ function ConfigurePgContent() {
       setDeletedFlatIds((prev) => [...prev, target.id as number]);
     }
     setFlats((prev) => prev.filter((f) => f.clientId !== clientId));
+    if (expandedFlatId === clientId) setExpandedFlatId(null);
     setDirty(true);
   };
 
@@ -668,7 +694,7 @@ function ConfigurePgContent() {
         }
       }
       if (toDrop > 0) {
-        setError(`Cannot reduce beds below occupied count in Flat ${flat.room_number}.`);
+        setError(`Cannot reduce beds below occupied count in Room ${flat.room_number}.`);
         return;
       }
       updateFlat(clientId, (f) => ({ ...f, beds: nextBeds }));
@@ -700,7 +726,7 @@ function ConfigurePgContent() {
     const flat = flats.find((f) => f.clientId === flatClientId);
     if (!flat) return;
     if (flat.beds.length <= 1) {
-      setError(`Flat ${flat.room_number} must have at least 1 bed.`);
+      setError(`Room ${flat.room_number} must have at least 1 bed.`);
       return;
     }
     const bed = flat.beds.find((b) => b.clientId === bedClientId);
@@ -718,7 +744,7 @@ function ConfigurePgContent() {
     const raw = bulkRentInputs[flatClientId];
     const amount = Number(raw);
     if (!amount || amount <= 0) {
-      setError("Enter a valid monthly charge above ₹0 to apply to all beds.");
+      setError("Enter a valid monthly charge above ₹0.");
       return;
     }
     updateFlat(flatClientId, (f) => ({
@@ -732,9 +758,7 @@ function ConfigurePgContent() {
     setSuccessMsg(null);
 
     if (flats.length === 0) {
-      setError(
-        "Generate or add at least one room/flat before saving PG configuration."
-      );
+      setError("Add at least one room in Step 2 or Step 3 before saving.");
       return;
     }
 
@@ -748,7 +772,7 @@ function ConfigurePgContent() {
         return;
       }
       if (seenNumbers.has(num)) {
-        setError(`Duplicate flat/room number "${num}". Each number must be unique.`);
+        setError(`Duplicate room number "${num}". Each room number must be unique.`);
         return;
       }
       seenNumbers.add(num);
@@ -764,15 +788,13 @@ function ConfigurePgContent() {
           return;
         }
         if (seenBedCodes.has(code)) {
-          setError(
-            `Duplicate Bed ID "${code}". Every bed across the entire PG must have a distinct Bed ID.`
-          );
+          setError(`Duplicate Bed ID "${code}". Every bed in the PG needs a unique ID.`);
           return;
         }
         seenBedCodes.add(code);
 
         if (!bed.bed_label.trim()) {
-          setError(`Bed ${code} in Room ${num} needs a bed name/label.`);
+          setError(`Bed ${code} in Room ${num} needs a label.`);
           return;
         }
         if (!bed.monthly_rent || bed.monthly_rent <= 0) {
@@ -840,16 +862,20 @@ function ConfigurePgContent() {
       setFlats(refreshedFlats);
       setDeletedFlatIds([]);
       setDirty(false);
-      setSelectedFloors(
-        sortFloors(
-          Array.from(new Set([...selectedFloors, ...refreshedFlats.map((r) => r.floor)]))
-        )
+
+      const nextFloors = sortFloors(
+        Array.from(new Set([...selectedFloors, ...refreshedFlats.map((r) => r.floor)]))
       );
+      setSelectedFloors(nextFloors);
+      if (!nextFloors.includes(activeFloor) && nextFloors.length > 0) {
+        setActiveFloor(nextFloors[0]);
+      }
+
       setSuccessMsg(
-        `PG setup saved! ${saved.total_flats} flats, ${saved.total_beds} unique beds across ${saved.total_floors} floors.`
+        `Saved ${saved.total_flats} rooms & ${saved.total_beds} unique beds across ${saved.total_floors} floors.`
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save PG configuration.");
+      setError(err instanceof Error ? err.message : "Failed to save PG setup.");
     } finally {
       setSaving(false);
     }
@@ -873,495 +899,465 @@ function ConfigurePgContent() {
     return sortFloors(Array.from(new Set([...preset, ...selectedFloors])));
   }, [selectedFloors]);
 
+  const allFloorsForTabs = useMemo(
+    () => sortFloors(Array.from(new Set([...selectedFloors, ...flats.map((f) => f.floor)]))),
+    [selectedFloors, flats]
+  );
+
+  const floorFlats = useMemo(
+    () => flats.filter((f) => f.floor === activeFloor),
+    [flats, activeFloor]
+  );
+
   const totalBedsCount = useMemo(
     () => flats.reduce((sum, f) => sum + f.beds.length, 0),
     [flats]
   );
 
-  const potentialMonthlyRevenue = useMemo(
-    () =>
-      flats.reduce(
-        (sum, f) => sum + f.beds.reduce((bSum, b) => bSum + Number(b.monthly_rent || 0), 0),
-        0
-      ),
-    [flats]
-  );
-
-  const visibleFloors = useMemo(() => {
-    const base = sortFloors(
-      Array.from(new Set([...selectedFloors, ...flats.map((f) => f.floor)]))
-    );
-    if (activeFloorTab === "all") return base;
-    return base.filter((fl) => fl === activeFloorTab);
-  }, [selectedFloors, flats, activeFloorTab]);
-
   if (loading) {
     return (
-      <div className="space-y-4">
-        <div className="h-32 animate-pulse rounded-2xl bg-slate-200" />
+      <div className="space-y-3">
+        <div className="h-20 animate-pulse rounded-2xl bg-slate-200" />
         <div className="h-64 animate-pulse rounded-2xl bg-slate-200" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-5 pb-12">
-      {/* Initial Setup Banner when PG has no rooms yet */}
-      {(flats.length === 0 || isInitialSetupFlow) && (
-        <div className="rounded-3xl bg-gradient-to-br from-teal-700 via-teal-800 to-slate-900 p-5 text-white shadow-md">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <span className="inline-flex items-center rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold">
-                Initial PG Setup Wizard
-              </span>
-              <h1 className="mt-2 text-xl font-bold tracking-tight sm:text-2xl">
-                Set Up Your PG Structure
-              </h1>
-              <p className="mt-1 max-w-xl text-xs text-teal-100/90">
-                1) Create catchy Bed Categories (A1, B1, C1...) → 2) Set Floors &amp; Rooms per
-                floor → 3) Assign unique Bed IDs &amp; individual charges per bed.
-              </p>
-            </div>
-            {flats.length === 0 && (
-              <button
-                type="button"
-                onClick={handleSeedDemo}
-                disabled={seedingDemo}
-                className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white backdrop-blur-sm transition hover:bg-white/25"
-              >
-                <Database className="h-4 w-4" />
-                {seedingDemo ? "Loading Demo..." : "Or Load Demo PG"}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-4 pb-10">
+      {/* Compact Header */}
+      <div className="flex items-center justify-between gap-2">
         <div>
-          <div className="flex items-center gap-2">
-            <SlidersHorizontal className="h-5 w-5 text-teal-700" />
-            <h2 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-              Setup &amp; Configure PG
-            </h2>
-          </div>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Bed categories, floors, rooms per floor, unique Bed IDs, and per-bed charges.
+          <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl">
+            Setup PG
+          </h1>
+          <p className="text-[11px] text-slate-500">
+            {categories.length} categories • {selectedFloors.length} floors • {flats.length}{" "}
+            rooms • {totalBedsCount} beds
           </p>
         </div>
-
-        <div className="flex items-center gap-2">
-          {flats.length > 0 && (
-            <Link href="/rooms" className="btn-secondary text-xs">
-              View Rooms
-            </Link>
-          )}
+        {flats.length === 0 ? (
           <button
             type="button"
-            onClick={handleSaveConfiguration}
-            disabled={saving}
-            className="btn-primary text-xs sm:text-sm"
+            onClick={handleSeedDemo}
+            disabled={seedingDemo}
+            className="btn-secondary min-h-[38px] px-3 py-1.5 text-xs"
           >
-            <Save className="h-4 w-4" />
-            {saving ? "Saving..." : dirty || categoriesDirty ? "Save Setup" : "Save Configuration"}
+            <Database className="h-3.5 w-3.5 text-teal-700" />
+            {seedingDemo ? "Loading..." : "Load Demo"}
           </button>
-        </div>
+        ) : (
+          <Link href="/rooms" className="btn-secondary min-h-[38px] px-3 py-1.5 text-xs">
+            View Rooms
+          </Link>
+        )}
       </div>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <div className="app-card px-3.5 py-3">
-          <p className="text-[11px] font-semibold uppercase text-slate-500">Bed Categories</p>
-          <p className="mt-0.5 font-mono text-xl font-bold text-teal-700">
-            {categories.length}
-          </p>
-        </div>
-        <div className="app-card px-3.5 py-3">
-          <p className="text-[11px] font-semibold uppercase text-slate-500">Floors</p>
-          <p className="mt-0.5 font-mono text-xl font-bold text-slate-900">
-            {selectedFloors.length}
-          </p>
-        </div>
-        <div className="app-card px-3.5 py-3">
-          <p className="text-[11px] font-semibold uppercase text-slate-500">
-            Rooms / Unique Beds
-          </p>
-          <p className="mt-0.5 font-mono text-xl font-bold text-indigo-700">
-            {flats.length} / {totalBedsCount}
-          </p>
-        </div>
-        <div className="app-card px-3.5 py-3">
-          <p className="text-[11px] font-semibold uppercase text-slate-500">Monthly Capacity</p>
-          <p className="mt-0.5 font-mono text-lg font-bold text-emerald-700">
-            {formatINR(potentialMonthlyRevenue)}
-          </p>
-        </div>
+      {/* Mobile 3-Step Segmented Stepper */}
+      <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-sm">
+        {[
+          { num: 1 as WizardStep, label: "Categories", icon: Tag },
+          { num: 2 as WizardStep, label: "Floors", icon: Layers },
+          { num: 3 as WizardStep, label: "Beds & Cost", icon: BedDouble },
+        ].map((item) => {
+          const active = step === item.num;
+          const completed = step > item.num;
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.num}
+              type="button"
+              onClick={() => setStep(item.num)}
+              className={`flex items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-xs font-bold transition active:scale-95 ${
+                active
+                  ? "bg-teal-700 text-white shadow-sm"
+                  : completed
+                  ? "bg-teal-50 text-teal-800"
+                  : "text-slate-500 hover:bg-slate-50"
+              }`}
+            >
+              {completed ? (
+                <Check className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="truncate">
+                {item.num}. {item.label}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {error && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
+        <div className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
           <span>{error}</span>
         </div>
       )}
 
       {successMsg && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
             <span>{successMsg}</span>
           </div>
           <Link href="/rooms" className="font-bold text-emerald-900 underline">
-            Go to Rooms &amp; Beds →
+            Open Rooms →
           </Link>
         </div>
       )}
 
-      {/* STEP 1: Create Bed Categories Before Adding Beds */}
-      <section className="app-card p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-2">
-              <Tag className="h-4 w-4 text-teal-700" />
-              <h3 className="text-sm font-bold text-slate-900">
-                Step 1: Bed Categories (Create before adding beds)
-              </h3>
+      {/* STEP 1: Bed Categories (Mobile-friendly compact list) */}
+      {step === 1 && (
+        <section className="space-y-3">
+          <div className="app-card p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Bed Categories</h2>
+                <p className="text-[11px] text-slate-500">
+                  Create catchy bed tiers (A1, B1, C1...) before adding beds.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAddCategory}
+                className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add
+              </button>
             </div>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Define 5, 6, 7+ catchy categories like A1, B1, C1 with default monthly charges.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleAddCategory}
-              className="btn-secondary min-h-[38px] px-3 py-1.5 text-xs"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add Category
-            </button>
-            <button
-              type="button"
-              onClick={handleSaveCategoriesOnly}
-              disabled={savingCategories}
-              className="btn-primary min-h-[38px] px-3 py-1.5 text-xs"
-            >
-              {savingCategories ? "Saving..." : "Save Categories"}
-            </button>
-          </div>
-        </div>
 
-        <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {categories.map((cat) => (
-            <div
-              key={cat.clientId}
-              className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <input
-                  value={cat.code}
-                  onChange={(e) =>
-                    handleUpdateCategory(cat.clientId, {
-                      code: e.target.value.toUpperCase().slice(0, 10),
-                    })
-                  }
-                  placeholder="A1"
-                  aria-label="Category code"
-                  className="w-20 rounded-xl border border-teal-200 bg-white px-2.5 py-1.5 text-center font-mono text-xs font-bold uppercase text-teal-800 focus:border-teal-600 focus:outline-none"
-                />
-                <div className="flex items-center gap-1">
-                  <span className="text-xs font-semibold text-slate-400">₹</span>
-                  <input
-                    type="number"
-                    min={100}
-                    value={cat.default_rent}
-                    onChange={(e) =>
-                      handleUpdateCategory(cat.clientId, {
-                        default_rent: Number(e.target.value || 0),
-                      })
-                    }
-                    aria-label="Category default monthly charge"
-                    className="w-24 rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-right font-mono text-xs font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
-                  />
+            <div className="mt-3 space-y-2.5">
+              {categories.map((cat) => (
+                <div
+                  key={cat.clientId}
+                  className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={cat.code}
+                      onChange={(e) =>
+                        handleUpdateCategory(cat.clientId, {
+                          code: e.target.value.toUpperCase().slice(0, 10),
+                        })
+                      }
+                      placeholder="A1"
+                      aria-label="Category code"
+                      className="w-16 shrink-0 rounded-xl border border-teal-200 bg-white px-2 py-2 text-center font-mono text-xs font-bold uppercase text-teal-800 focus:border-teal-600 focus:outline-none"
+                    />
+                    <input
+                      value={cat.name}
+                      onChange={(e) =>
+                        handleUpdateCategory(cat.clientId, { name: e.target.value })
+                      }
+                      placeholder="Category name"
+                      className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
+                    />
+                    <div className="flex items-center gap-0.5 rounded-xl border border-slate-200 bg-white px-2 py-1.5">
+                      <span className="text-[11px] text-slate-400">₹</span>
+                      <input
+                        type="number"
+                        min={100}
+                        value={cat.default_rent}
+                        onChange={(e) =>
+                          handleUpdateCategory(cat.clientId, {
+                            default_rent: Number(e.target.value || 0),
+                          })
+                        }
+                        aria-label="Default monthly charge"
+                        className="w-16 text-right font-mono text-xs font-bold text-slate-900 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCategory(cat.clientId)}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      title="Delete category"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSaveCategoriesAndNext}
+            disabled={saving}
+            className="btn-primary w-full py-3.5 text-sm shadow-md"
+          >
+            {saving ? "Saving Categories..." : "Next: Floors & Rooms"}
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </section>
+      )}
+
+      {/* STEP 2: Floors & Rooms per Floor */}
+      {step === 2 && (
+        <section className="space-y-3">
+          <div className="app-card space-y-4 p-4">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Building Layout</h2>
+              <p className="text-[11px] text-slate-500">
+                Set floors, rooms per floor, and beds per room.
+              </p>
+            </div>
+
+            {/* Steppers: Floors & Rooms/Floor & Beds/Room */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 text-center">
+                <span className="block text-[11px] font-semibold text-slate-500">Floors</span>
+                <div className="mt-1.5 flex items-center justify-between gap-1">
                   <button
                     type="button"
-                    onClick={() => handleRemoveCategory(cat.clientId)}
-                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                    title="Delete category"
+                    onClick={() =>
+                      applyFloorCountSelection(floorCount - 1, includeGroundFloor)
+                    }
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="font-mono text-base font-bold text-slate-900">
+                    {floorCount}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applyFloorCountSelection(floorCount + 1, includeGroundFloor)
+                    }
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
 
-              <input
-                value={cat.name}
-                onChange={(e) =>
-                  handleUpdateCategory(cat.clientId, { name: e.target.value })
-                }
-                placeholder="Catchy name (e.g. Window AC Deluxe)"
-                className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
-              />
-              <input
-                value={cat.description}
-                onChange={(e) =>
-                  handleUpdateCategory(cat.clientId, { description: e.target.value })
-                }
-                placeholder="Short note (optional)"
-                className="mt-1.5 w-full rounded-xl border border-transparent bg-white/70 px-2.5 py-1 text-[11px] text-slate-600 focus:border-slate-200 focus:bg-white focus:outline-none"
-              />
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* STEP 2: Floors & Flats / Rooms per Floor */}
-      <section className="app-card p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-teal-700" />
-            <h3 className="text-sm font-bold text-slate-900">
-              Step 2: Floors, Rooms per Floor &amp; Beds per Room
-            </h3>
-          </div>
-          <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-800">
-            {selectedFloors.length} floors
-          </span>
-        </div>
-
-        {/* Number of Floors + Ground Floor Toggle */}
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3">
-            <label className="block text-xs font-semibold text-slate-700">
-              Number of Floors
-            </label>
-            <div className="mt-2 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => applyFloorCountSelection(floorCount - 1, includeGroundFloor)}
-                className="rounded-xl border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-100"
-              >
-                <Minus className="h-4 w-4" />
-              </button>
-              <input
-                type="number"
-                min={1}
-                max={15}
-                value={floorCount}
-                onChange={(e) =>
-                  applyFloorCountSelection(Number(e.target.value || 1), includeGroundFloor)
-                }
-                className="input-field min-h-[38px] py-1 text-center font-mono font-bold"
-              />
-              <button
-                type="button"
-                onClick={() => applyFloorCountSelection(floorCount + 1, includeGroundFloor)}
-                className="rounded-xl border border-slate-200 bg-white p-2 text-slate-700 hover:bg-slate-100"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-            </div>
-            <label className="mt-2.5 flex items-center gap-2 text-xs font-medium text-slate-700">
-              <input
-                type="checkbox"
-                checked={includeGroundFloor}
-                onChange={(e) => applyFloorCountSelection(floorCount, e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-teal-700"
-              />
-              Include Ground Floor
-            </label>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3 sm:col-span-2">
-            <p className="text-xs font-semibold text-slate-700">Active Floors</p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {allAvailableFloors.map((floorName) => {
-                const selected = selectedFloors.includes(floorName);
-                const flatCount = flats.filter((f) => f.floor === floorName).length;
-                return (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 text-center">
+                <span className="block text-[11px] font-semibold text-slate-500">
+                  Rooms/Flr
+                </span>
+                <div className="mt-1.5 flex items-center justify-between gap-1">
                   <button
-                    key={floorName}
                     type="button"
-                    onClick={() => toggleFloor(floorName)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition active:scale-95 ${
-                      selected
-                        ? "border-teal-700 bg-teal-700 text-white shadow-sm"
-                        : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
-                    }`}
+                    onClick={() => setFlatsPerFloor((v) => Math.max(1, v - 1))}
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
                   >
-                    <span>{floorName}</span>
-                    {flatCount > 0 && (
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                          selected ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="font-mono text-base font-bold text-slate-900">
+                    {flatsPerFloor}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFlatsPerFloor((v) => Math.min(25, v + 1))}
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 text-center">
+                <span className="block text-[11px] font-semibold text-slate-500">
+                  Beds/Room
+                </span>
+                <div className="mt-1.5 flex items-center justify-between gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setGeneratorBedsPerFlat((v) => Math.max(1, v - 1))}
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="font-mono text-base font-bold text-slate-900">
+                    {generatorBedsPerFlat}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setGeneratorBedsPerFlat((v) => Math.min(20, v + 1))}
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 active:scale-95"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2.5">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={includeGroundFloor}
+                  onChange={(e) => applyFloorCountSelection(floorCount, e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                />
+                Include Ground Floor
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowFloorChips((v) => !v)}
+                className="text-xs font-bold text-teal-700"
+              >
+                {showFloorChips ? "Hide floor names" : "Customize floors"}
+              </button>
+            </div>
+
+            {showFloorChips && (
+              <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/50 p-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {allAvailableFloors.map((floorName) => {
+                    const selected = selectedFloors.includes(floorName);
+                    return (
+                      <button
+                        key={floorName}
+                        type="button"
+                        onClick={() => toggleFloor(floorName)}
+                        className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                          selected
+                            ? "border-teal-700 bg-teal-700 text-white"
+                            : "border-slate-200 bg-white text-slate-600"
                         }`}
                       >
-                        {flatCount}
-                      </span>
-                    )}
+                        {floorName}
+                      </button>
+                    );
+                  })}
+                </div>
+                <form onSubmit={handleAddCustomFloor} className="flex gap-2">
+                  <input
+                    value={customFloorInput}
+                    onChange={(e) => setCustomFloorInput(e.target.value)}
+                    placeholder="Custom floor (e.g. Terrace)"
+                    className="input-field min-h-[38px] bg-white py-1 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="btn-secondary min-h-[38px] shrink-0 px-3 text-xs"
+                  >
+                    Add
                   </button>
-                );
-              })}
-            </div>
+                </form>
+              </div>
+            )}
 
-            <form onSubmit={handleAddCustomFloor} className="mt-2.5 flex gap-2 sm:max-w-sm">
-              <input
-                value={customFloorInput}
-                onChange={(e) => setCustomFloorInput(e.target.value)}
-                placeholder="Add custom floor (e.g. Terrace)"
-                className="input-field min-h-[36px] bg-white py-1 text-xs"
-              />
-              <button type="submit" className="btn-secondary min-h-[36px] shrink-0 px-3 text-xs">
-                <Plus className="h-3.5 w-3.5" />
-                Add
-              </button>
-            </form>
-          </div>
-        </div>
-
-        {/* Rooms per Floor & Beds per Room Generator */}
-        <div className="rounded-2xl border border-teal-100 bg-teal-50/40 p-3.5">
-          <div className="flex items-center gap-2 text-xs font-bold text-teal-900">
-            <Sparkles className="h-4 w-4 text-teal-700" />
-            <span>Rooms per Floor &amp; Beds per Room Generator</span>
-          </div>
-
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Flats / Rooms per Floor
+            {/* Room Type & Default Bed Category */}
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-700">
+                Default Flat / Room Category
               </label>
-              <input
-                type="number"
-                min={1}
-                max={25}
-                value={flatsPerFloor}
-                onChange={(e) => setFlatsPerFloor(Number(e.target.value))}
-                className="input-field bg-white font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Flat / Room Type
-              </label>
-              <select
-                value={generatorCategory}
-                onChange={(e) => handleGeneratorCategoryChange(e.target.value as FlatType)}
-                className="input-field bg-white"
-              >
-                <option value="studio">Studio</option>
-                <option value="1bhk">1BHK</option>
-                <option value="2bhk">2BHK</option>
-                <option value="other">Other</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Beds per Room
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={20}
-                value={generatorBedsPerFlat}
-                onChange={(e) => setGeneratorBedsPerFlat(Number(e.target.value))}
-                className="input-field bg-white font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Bed Category
-              </label>
-              <select
-                value={generatorBedCategoryClientId}
-                onChange={(e) => setGeneratorBedCategoryClientId(e.target.value)}
-                className="input-field bg-white"
-              >
-                <option value="auto">Rotate Categories (A1, B1...)</option>
-                {categories.map((c) => (
-                  <option key={c.clientId} value={c.clientId}>
-                    {c.code} — {c.name} ({formatINR(c.default_rent)})
-                  </option>
+              <div className="grid grid-cols-4 gap-1.5">
+                {(["studio", "1bhk", "2bhk", "other"] as FlatType[]).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => handleGeneratorCategoryChange(cat)}
+                    className={`rounded-xl border py-2 text-xs font-bold transition active:scale-95 ${
+                      generatorCategory === cat
+                        ? "border-teal-700 bg-teal-700 text-white"
+                        : "border-slate-200 bg-slate-50 text-slate-700"
+                    }`}
+                  >
+                    {FLAT_TYPE_LABELS[cat]}
+                  </button>
                 ))}
-              </select>
+              </div>
+              {generatorCategory === "other" && (
+                <input
+                  value={generatorCustomLabel}
+                  onChange={(e) => setGeneratorCustomLabel(e.target.value)}
+                  placeholder="Custom type (e.g. 3BHK, Dorm)"
+                  className="input-field min-h-[38px] text-xs"
+                />
+              )}
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Deposit (₹)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={generatorDeposit}
-                onChange={(e) => setGeneratorDeposit(Number(e.target.value))}
-                className="input-field bg-white font-mono"
-              />
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Bed Category
+                </label>
+                <select
+                  value={generatorBedCategoryClientId}
+                  onChange={(e) => setGeneratorBedCategoryClientId(e.target.value)}
+                  className="input-field text-xs"
+                >
+                  <option value="auto">Rotate (A1, B1...)</option>
+                  {categories.map((c) => (
+                    <option key={c.clientId} value={c.clientId}>
+                      {c.code} • {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Deposit (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={generatorDeposit}
+                  onChange={(e) => setGeneratorDeposit(Number(e.target.value))}
+                  className="input-field font-mono text-xs"
+                />
+              </div>
             </div>
           </div>
 
-          {generatorCategory === "other" && (
-            <div className="mt-3 sm:max-w-xs">
-              <input
-                value={generatorCustomLabel}
-                onChange={(e) => setGeneratorCustomLabel(e.target.value)}
-                placeholder="Custom flat type (e.g. 3BHK, Dorm)"
-                className="input-field bg-white text-xs"
-              />
-            </div>
+          <div className="flex gap-2.5">
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="btn-secondary flex-1 py-3.5 text-xs"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Back
+            </button>
+            <button
+              type="button"
+              onClick={handleGenerateAndContinue}
+              className="btn-primary flex-[2] py-3.5 text-sm shadow-md"
+            >
+              <Sparkles className="h-4 w-4" />
+              Generate {selectedFloors.length * flatsPerFloor} Rooms &amp; Next
+            </button>
+          </div>
+          {flats.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setStep(3)}
+              className="w-full py-2 text-center text-xs font-semibold text-teal-700 underline"
+            >
+              Skip generator &amp; edit existing {flats.length} rooms →
+            </button>
           )}
+        </section>
+      )}
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] text-slate-600">
-              Generates {selectedFloors.length * Math.max(1, flatsPerFloor)} rooms across{" "}
-              {selectedFloors.length} floor{selectedFloors.length === 1 ? "" : "s"} with unique
-              Bed IDs (e.g. <span className="font-mono font-semibold">101-A1-1</span>).
-            </p>
-            <button
-              type="button"
-              onClick={handleGenerateLayout}
-              className="btn-primary text-xs"
-            >
-              <Building2 className="h-4 w-4" />
-              Generate {flatsPerFloor} Rooms × {selectedFloors.length} Floors
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* STEP 3: Per-Floor Rooms, Unique Bed IDs, Bed Category & Per-Bed Charge */}
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-slate-900">
-            Step 3: Rooms, Unique Bed IDs, Categories &amp; Per-Bed Charges
-          </h3>
-
-          <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-            <button
-              type="button"
-              onClick={() => setActiveFloorTab("all")}
-              className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition ${
-                activeFloorTab === "all"
-                  ? "bg-slate-900 text-white"
-                  : "border border-slate-200 bg-white text-slate-600"
-              }`}
-            >
-              All Floors ({flats.length})
-            </button>
-            {selectedFloors.map((fl) => {
+      {/* STEP 3: Single-Floor View + Expandable Room Accordions */}
+      {step === 3 && (
+        <section className="space-y-3">
+          {/* Floor Selector Pills */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+            {allFloorsForTabs.map((fl) => {
               const count = flats.filter((f) => f.floor === fl).length;
+              const active = fl === activeFloor;
               return (
                 <button
                   key={fl}
                   type="button"
-                  onClick={() => setActiveFloorTab(fl)}
-                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold transition ${
-                    activeFloorTab === fl
-                      ? "bg-slate-900 text-white"
+                  onClick={() => {
+                    setActiveFloor(fl);
+                    const first = flats.find((f) => f.floor === fl);
+                    setExpandedFlatId(first?.clientId ?? null);
+                  }}
+                  className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold transition active:scale-95 ${
+                    active
+                      ? "bg-teal-700 text-white shadow-sm"
                       : "border border-slate-200 bg-white text-slate-600"
                   }`}
                 >
@@ -1369,191 +1365,218 @@ function ConfigurePgContent() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => handleAddSingleFlat(activeFloor)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800 active:scale-95"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Room
+            </button>
           </div>
-        </div>
 
-        {visibleFloors.map((floorName) => {
-          const floorFlats = flats.filter((f) => f.floor === floorName);
-          const floorBeds = floorFlats.reduce((s, f) => s + f.beds.length, 0);
-
-          return (
-            <div key={floorName} className="space-y-3">
-              <div className="flex items-center justify-between rounded-2xl bg-slate-200/70 px-4 py-2.5">
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900">{floorName}</h4>
-                  <p className="text-[11px] text-slate-600">
-                    {floorFlats.length} room{floorFlats.length === 1 ? "" : "s"} • {floorBeds}{" "}
-                    bed{floorBeds === 1 ? "" : "s"}
-                  </p>
-                </div>
+          {floorFlats.length === 0 ? (
+            <div className="app-card border-dashed border-slate-300 p-7 text-center">
+              <BedDouble className="mx-auto h-9 w-9 text-slate-400" />
+              <p className="mt-2 text-sm font-bold text-slate-900">
+                No rooms on {activeFloor} yet
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Add a room here or use Step 2 to generate all floors at once.
+              </p>
+              <div className="mt-4 flex justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleAddSingleFlat(floorName)}
-                  className="inline-flex items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-teal-700 shadow-sm ring-1 ring-slate-200 transition active:scale-95 hover:bg-teal-50"
+                  onClick={() => setStep(2)}
+                  className="btn-secondary text-xs"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  Go to Step 2
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddSingleFlat(activeFloor)}
+                  className="btn-primary text-xs"
+                >
+                  <Plus className="h-4 w-4" />
                   Add Room
                 </button>
               </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {floorFlats.map((flat) => {
+                const isExpanded = expandedFlatId === flat.clientId;
+                const hasOccupied = flat.beds.some((b) => b.status === "occupied");
+                const rents = flat.beds.map((b) => Number(b.monthly_rent || 0));
+                const minRent = rents.length > 0 ? Math.min(...rents) : 0;
+                const maxRent = rents.length > 0 ? Math.max(...rents) : 0;
+                const rentSummary =
+                  minRent === maxRent
+                    ? formatINR(minRent)
+                    : `${formatINR(minRent)}–${formatINR(maxRent)}`;
 
-              {floorFlats.length === 0 ? (
-                <div className="app-card border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
-                  No rooms on {floorName} yet. Click{" "}
-                  <button
-                    type="button"
-                    onClick={() => handleAddSingleFlat(floorName)}
-                    className="font-bold text-teal-700 underline"
-                  >
-                    Add Room
-                  </button>{" "}
-                  or click <strong>Generate</strong> in Step 2 above.
-                </div>
-              ) : (
-                <div className="grid gap-4 lg:grid-cols-2">
-                  {floorFlats.map((flat) => {
-                    const hasOccupied = flat.beds.some((b) => b.status === "occupied");
-                    const flatTotalRent = flat.beds.reduce(
-                      (sum, b) => sum + Number(b.monthly_rent || 0),
-                      0
-                    );
+                return (
+                  <div key={flat.clientId} className="app-card overflow-hidden">
+                    {/* Accordion Header */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() =>
+                        setExpandedFlatId(isExpanded ? null : flat.clientId)
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setExpandedFlatId(isExpanded ? null : flat.clientId);
+                        }
+                      }}
+                      className="flex cursor-pointer items-center justify-between gap-2 px-4 py-3.5 active:bg-slate-50"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">
+                            Room {flat.room_number}
+                          </span>
+                          <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-bold text-teal-800">
+                            {getFlatTypeDisplay(flat.flat_type, flat.flat_type_label)}
+                          </span>
+                          {hasOccupied && (
+                            <Lock className="h-3.5 w-3.5 text-indigo-500" />
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          {flat.beds.length} bed{flat.beds.length === 1 ? "" : "s"} •{" "}
+                          <span className="font-mono font-semibold text-slate-700">
+                            {rentSummary}/mo
+                          </span>
+                        </p>
+                      </div>
 
-                    return (
-                      <div key={flat.clientId} className="app-card p-4">
-                        {/* Flat Header */}
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="grid flex-1 grid-cols-2 gap-2">
-                            <div>
-                              <label className="mb-1 block text-[11px] font-semibold text-slate-500">
-                                Room / Flat No.
-                              </label>
-                              <input
-                                value={flat.room_number}
-                                onChange={(e) =>
-                                  updateFlat(flat.clientId, (f) => ({
-                                    ...f,
-                                    room_number: e.target.value,
-                                  }))
-                                }
-                                placeholder="e.g. 101"
-                                className="input-field min-h-[38px] py-1.5 font-bold"
-                              />
-                            </div>
-                            <div>
-                              <label className="mb-1 block text-[11px] font-semibold text-slate-500">
-                                Deposit (₹)
-                              </label>
-                              <input
-                                type="number"
-                                min={0}
-                                value={flat.security_deposit}
-                                onChange={(e) =>
-                                  updateFlat(flat.clientId, (f) => ({
-                                    ...f,
-                                    security_deposit: Number(e.target.value || 0),
-                                  }))
-                                }
-                                className="input-field min-h-[38px] py-1.5 font-mono"
-                              />
-                            </div>
-                          </div>
-
+                      <div className="flex items-center gap-1.5">
+                        {!hasOccupied && (
                           <button
                             type="button"
-                            disabled={hasOccupied}
-                            onClick={() => handleRemoveFlat(flat.clientId)}
-                            title={
-                              hasOccupied
-                                ? "Cannot delete room with occupied beds"
-                                : "Remove room"
-                            }
-                            className="mt-5 rounded-xl p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRemoveFlat(flat.clientId);
+                            }}
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            title="Delete room"
                           >
-                            {hasOccupied ? (
-                              <Lock className="h-4 w-4 text-indigo-500" />
-                            ) : (
-                              <Trash2 className="h-4 w-4" />
-                            )}
+                            <Trash2 className="h-4 w-4" />
                           </button>
-                        </div>
+                        )}
+                        {isExpanded ? (
+                          <ChevronUp className="h-5 w-5 text-slate-400" />
+                        ) : (
+                          <ChevronDown className="h-5 w-5 text-slate-400" />
+                        )}
+                      </div>
+                    </div>
 
-                        {/* Flat Category Pills */}
-                        <div className="mt-3">
-                          <label className="mb-1.5 block text-[11px] font-semibold text-slate-500">
-                            Flat / Room Category
-                          </label>
-                          <div className="grid grid-cols-4 gap-1.5">
-                            {(["studio", "1bhk", "2bhk", "other"] as FlatType[]).map((cat) => (
-                              <button
-                                key={cat}
-                                type="button"
-                                onClick={() =>
-                                  updateFlat(flat.clientId, (f) => ({
-                                    ...f,
-                                    flat_type: cat,
-                                  }))
-                                }
-                                className={`rounded-xl border py-1.5 text-xs font-bold transition active:scale-95 ${
-                                  flat.flat_type === cat
-                                    ? "border-teal-700 bg-teal-700 text-white"
-                                    : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                                }`}
-                              >
-                                {FLAT_TYPE_LABELS[cat]}
-                              </button>
-                            ))}
-                          </div>
-                          {flat.flat_type === "other" && (
+                    {/* Expanded Room & Bed Details */}
+                    {isExpanded && (
+                      <div className="space-y-3 border-t border-slate-100 bg-slate-50/40 p-3.5">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-slate-500">
+                              Room / Flat No.
+                            </label>
                             <input
-                              value={flat.flat_type_label}
+                              value={flat.room_number}
                               onChange={(e) =>
                                 updateFlat(flat.clientId, (f) => ({
                                   ...f,
-                                  flat_type_label: e.target.value,
+                                  room_number: e.target.value,
                                 }))
                               }
-                              placeholder="Custom category (e.g. 3BHK, Duplex, Dorm)"
-                              className="input-field mt-2 min-h-[36px] py-1 text-xs"
+                              className="input-field min-h-[38px] bg-white py-1 text-xs font-bold"
                             />
-                          )}
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-slate-500">
+                              Deposit (₹)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={flat.security_deposit}
+                              onChange={(e) =>
+                                updateFlat(flat.clientId, (f) => ({
+                                  ...f,
+                                  security_deposit: Number(e.target.value || 0),
+                                }))
+                              }
+                              className="input-field min-h-[38px] bg-white py-1 font-mono text-xs"
+                            />
+                          </div>
                         </div>
 
-                        {/* Beds Count & Quick Set All */}
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
+                        <div className="grid grid-cols-4 gap-1">
+                          {(["studio", "1bhk", "2bhk", "other"] as FlatType[]).map((cat) => (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() =>
+                                updateFlat(flat.clientId, (f) => ({ ...f, flat_type: cat }))
+                              }
+                              className={`rounded-lg border py-1.5 text-[11px] font-bold transition ${
+                                flat.flat_type === cat
+                                  ? "border-teal-700 bg-teal-700 text-white"
+                                  : "border-slate-200 bg-white text-slate-600"
+                              }`}
+                            >
+                              {FLAT_TYPE_LABELS[cat]}
+                            </button>
+                          ))}
+                        </div>
+
+                        {flat.flat_type === "other" && (
+                          <input
+                            value={flat.flat_type_label}
+                            onChange={(e) =>
+                              updateFlat(flat.clientId, (f) => ({
+                                ...f,
+                                flat_type_label: e.target.value,
+                              }))
+                            }
+                            placeholder="Custom type (e.g. 3BHK)"
+                            className="input-field min-h-[36px] bg-white py-1 text-xs"
+                          />
+                        )}
+
+                        {/* Bed Count & Quick Set All */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
                           <div className="flex items-center gap-2">
-                            <BedDouble className="h-4 w-4 text-teal-700" />
-                            <span className="text-xs font-bold text-slate-800">Beds:</span>
-                            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleChangeFlatBedCount(flat.clientId, flat.beds.length - 1)
-                                }
-                                className="px-2 py-1 text-slate-600 hover:bg-slate-100"
-                                aria-label="Decrease beds"
-                              >
-                                <Minus className="h-3.5 w-3.5" />
-                              </button>
-                              <span className="min-w-[28px] text-center font-mono text-xs font-bold text-slate-900">
-                                {flat.beds.length}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleChangeFlatBedCount(flat.clientId, flat.beds.length + 1)
-                                }
-                                className="px-2 py-1 text-slate-600 hover:bg-slate-100"
-                                aria-label="Increase beds"
-                              >
-                                <Plus className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                            <span className="text-xs font-bold text-slate-700">Beds:</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleChangeFlatBedCount(flat.clientId, flat.beds.length - 1)
+                              }
+                              className="rounded-lg border border-slate-200 p-1 text-slate-600"
+                            >
+                              <Minus className="h-3.5 w-3.5" />
+                            </button>
+                            <span className="font-mono text-xs font-bold text-slate-900">
+                              {flat.beds.length}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleChangeFlatBedCount(flat.clientId, flat.beds.length + 1)
+                              }
+                              className="rounded-lg border border-slate-200 p-1 text-slate-600"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
                           </div>
 
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1">
                             <input
                               type="number"
                               min={100}
-                              placeholder="Set all ₹"
+                              placeholder="All ₹"
                               value={bulkRentInputs[flat.clientId] ?? ""}
                               onChange={(e) =>
                                 setBulkRentInputs((prev) => ({
@@ -1561,20 +1584,20 @@ function ConfigurePgContent() {
                                   [flat.clientId]: e.target.value,
                                 }))
                               }
-                              className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+                              className="w-20 rounded-lg border border-slate-200 px-2 py-1 font-mono text-xs focus:border-teal-600 focus:outline-none"
                             />
                             <button
                               type="button"
                               onClick={() => handleApplyUniformRentToFlat(flat.clientId)}
-                              className="rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-900"
+                              className="rounded-lg bg-slate-800 px-2 py-1 text-[11px] font-semibold text-white"
                             >
-                              Apply All
+                              Set
                             </button>
                           </div>
                         </div>
 
-                        {/* Individual Bed Rows: Bed ID + Label + Category + Charge */}
-                        <div className="mt-3 space-y-2">
+                        {/* Compact Bed Rows */}
+                        <div className="space-y-2">
                           {flat.beds.map((bed) => {
                             const occupied = bed.status === "occupied";
                             return (
@@ -1582,11 +1605,11 @@ function ConfigurePgContent() {
                                 key={bed.clientId}
                                 className={`space-y-1.5 rounded-xl border p-2.5 ${
                                   occupied
-                                    ? "border-indigo-200 bg-indigo-50/50"
+                                    ? "border-indigo-200 bg-indigo-50/60"
                                     : "border-slate-200 bg-white"
                                 }`}
                               >
-                                <div className="flex items-center gap-2">
+                                <div className="flex items-center gap-1.5">
                                   <input
                                     value={bed.bed_code}
                                     onChange={(e) =>
@@ -1599,9 +1622,8 @@ function ConfigurePgContent() {
                                         ),
                                       }))
                                     }
-                                    placeholder="Bed ID"
-                                    title="Unique Bed ID across PG"
-                                    className="w-28 shrink-0 rounded-lg border border-teal-200 bg-teal-50/50 px-2 py-1 font-mono text-[11px] font-bold uppercase text-teal-900 focus:border-teal-600 focus:bg-white focus:outline-none"
+                                    placeholder="ID"
+                                    className="w-24 shrink-0 rounded-lg border border-teal-200 bg-teal-50/60 px-2 py-1 font-mono text-[11px] font-bold uppercase text-teal-900 focus:border-teal-600 focus:bg-white focus:outline-none"
                                   />
                                   <input
                                     value={bed.bed_label}
@@ -1615,8 +1637,8 @@ function ConfigurePgContent() {
                                         ),
                                       }))
                                     }
-                                    placeholder="Bed label"
-                                    className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50/50 px-2 py-1 text-xs font-semibold text-slate-900 focus:border-teal-500 focus:bg-white focus:outline-none"
+                                    placeholder="Bed name"
+                                    className="min-w-0 flex-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-900 focus:border-teal-500 focus:outline-none"
                                   />
                                   <button
                                     type="button"
@@ -1624,20 +1646,13 @@ function ConfigurePgContent() {
                                     onClick={() =>
                                       handleRemoveSingleBed(flat.clientId, bed.clientId)
                                     }
-                                    title={
-                                      occupied
-                                        ? "Occupied bed cannot be removed"
-                                        : flat.beds.length <= 1
-                                        ? "Room requires at least 1 bed"
-                                        : "Remove bed"
-                                    }
-                                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-35"
+                                    className="rounded-lg p-1 text-slate-400 hover:text-rose-600 disabled:opacity-30"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
                                 </div>
 
-                                <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
                                   <select
                                     value={bed.category_client_id || ""}
                                     onChange={(e) =>
@@ -1647,8 +1662,7 @@ function ConfigurePgContent() {
                                         e.target.value
                                       )
                                     }
-                                    aria-label="Bed category"
-                                    className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 focus:border-teal-600 focus:bg-white focus:outline-none"
+                                    className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700"
                                   >
                                     <option value="">No category</option>
                                     {categories.map((c) => (
@@ -1658,8 +1672,8 @@ function ConfigurePgContent() {
                                     ))}
                                   </select>
 
-                                  <div className="flex items-center gap-1">
-                                    <span className="text-xs font-semibold text-slate-400">₹</span>
+                                  <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
+                                    <span className="text-[11px] text-slate-400">₹</span>
                                     <input
                                       type="number"
                                       min={1}
@@ -1677,10 +1691,8 @@ function ConfigurePgContent() {
                                           ),
                                         }))
                                       }
-                                      aria-label={`Monthly charge for ${bed.bed_code}`}
-                                      className="w-24 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-right font-mono text-xs font-bold text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
+                                      className="w-16 bg-transparent text-right font-mono text-xs font-bold text-slate-900 focus:outline-none"
                                     />
-                                    <span className="text-[10px] text-slate-400">/mo</span>
                                   </div>
                                 </div>
 
@@ -1693,47 +1705,40 @@ function ConfigurePgContent() {
                             );
                           })}
                         </div>
-
-                        <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 pt-2 text-[11px] text-slate-500">
-                          <span>
-                            {flat.beds.length} bed{flat.beds.length === 1 ? "" : "s"} configured
-                          </span>
-                          <span className="font-mono font-bold text-slate-700">
-                            Room Total: {formatINR(flatTotalRent)}/mo
-                          </span>
-                        </div>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
+                    )}
+                  </div>
+                );
+              })}
             </div>
-          );
-        })}
-      </section>
+          )}
 
-      {/* Bottom Save Action */}
-      <div className="app-card flex flex-wrap items-center justify-between gap-3 border-teal-200 bg-teal-50/50 p-4">
-        <div className="text-xs">
-          <p className="font-bold text-slate-900">
-            Ready to save PG setup ({categories.length} categories, {flats.length} rooms,{" "}
-            {totalBedsCount} unique beds)
-          </p>
-          <p className="text-slate-600">
-            Unique Bed IDs, categories, and per-bed charges apply immediately in Rooms, Move Bed,
-            and Registration.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={handleSaveConfiguration}
-          disabled={saving}
-          className="btn-primary"
-        >
-          <Save className="h-4 w-4" />
-          {saving ? "Saving..." : "Save PG Setup"}
-        </button>
-      </div>
+          {/* Step 3 Save Action */}
+          <div className="flex gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setStep(2)}
+              className="btn-secondary flex-1 py-3.5 text-xs"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Step 2
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveConfiguration}
+              disabled={saving}
+              className="btn-primary flex-[2] py-3.5 text-sm shadow-md"
+            >
+              <Save className="h-4 w-4" />
+              {saving
+                ? "Saving..."
+                : dirty || categoriesDirty
+                ? "Save PG Setup"
+                : "Save Changes"}
+            </button>
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -1742,8 +1747,8 @@ export default function ConfigurePgPage() {
   return (
     <Suspense
       fallback={
-        <div className="space-y-4">
-          <div className="h-32 animate-pulse rounded-2xl bg-slate-200" />
+        <div className="space-y-3">
+          <div className="h-20 animate-pulse rounded-2xl bg-slate-200" />
           <div className="h-64 animate-pulse rounded-2xl bg-slate-200" />
         </div>
       }
