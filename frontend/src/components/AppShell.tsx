@@ -19,8 +19,13 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import type { User } from "@supabase/supabase-js";
-import { SUPABASE_URL, supabase } from "@/lib/supabase";
+import {
+  SUPABASE_URL,
+  clearManagerSessionToken,
+  getManagerSessionToken,
+  setManagerSessionToken,
+  supabase,
+} from "@/lib/supabase";
 
 const TAB_ITEMS = [
   { href: "/", label: "Home", icon: Home },
@@ -35,7 +40,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isPayPage = pathname === "/pay" || pathname.startsWith("/pay/");
 
   const [authLoading, setAuthLoading] = useState(!isPayPage);
-  const [user, setUser] = useState<User | null>(null);
+  const [unlocked, setUnlocked] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
 
   const [pin, setPin] = useState("");
@@ -43,16 +48,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const syncUser = useCallback(async () => {
+  const checkSession = useCallback(async () => {
+    const token = getManagerSessionToken();
+    if (!token) {
+      setUnlocked(false);
+      setAuthLoading(false);
+      return;
+    }
+
     try {
-      const { data, error } = await supabase.auth.getUser();
-      if (error) {
-        setUser(null);
+      const { data, error } = await supabase.rpc("validate_manager_session");
+      if (error || data !== true) {
+        clearManagerSessionToken();
+        setUnlocked(false);
       } else {
-        setUser(data.user);
+        setUnlocked(true);
       }
     } catch {
-      setUser(null);
+      setUnlocked(false);
     } finally {
       setAuthLoading(false);
     }
@@ -63,19 +76,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setAuthLoading(false);
       return;
     }
-
-    syncUser();
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-      setAuthLoading(false);
-    });
-
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, [isPayPage, syncUser]);
+    checkSession();
+  }, [isPayPage, checkSession]);
 
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,45 +102,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       const result = data as {
         ok?: boolean;
         error?: string;
-        email?: string;
-        secret?: string;
+        token?: string;
       } | null;
 
-      if (!result?.ok || !result.email || !result.secret) {
+      if (!result?.ok || !result.token) {
         throw new Error(result?.error || "Invalid manager PIN for today.");
       }
 
-      const { data: signInData, error: signInErr } =
-        await supabase.auth.signInWithPassword({
-          email: result.email,
-          password: result.secret,
-        });
-
-      if (signInErr) {
-        const lower = signInErr.message.toLowerCase();
-        if (lower.includes("email not confirmed")) {
-          throw new Error(
-            "Manager account pending one-time confirmation in Supabase Dashboard → Authentication → Users (confirm admin@staypal.app)."
-          );
-        }
-        if (lower.includes("invalid login credentials")) {
-          const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
-            email: result.email,
-            password: result.secret,
-          });
-          if (signUpErr) throw signUpErr;
-          if (!signUpData.session) {
-            throw new Error(
-              "Manager account created! Confirm admin@staypal.app once in Supabase Dashboard → Authentication → Users, then enter PIN again."
-            );
-          }
-        } else {
-          throw signInErr;
-        }
-      } else if (!signInData.session) {
-        throw new Error("Could not establish manager session.");
-      }
-
+      setManagerSessionToken(result.token);
+      setUnlocked(true);
       setPin("");
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Invalid PIN.");
@@ -148,9 +120,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const handleSignOut = async () => {
-    await supabase.auth.signOut();
+    try {
+      await supabase.rpc("logout_manager_session");
+    } catch {
+      // ignore network error during lock
+    }
+    clearManagerSessionToken();
     setShowAccountModal(false);
-    setUser(null);
+    setUnlocked(false);
     setPin("");
   };
 
@@ -184,7 +161,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!user) {
+  if (!unlocked) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-100/90 p-4">
         <div className="app-card w-full max-w-sm p-6 sm:p-8">
@@ -260,7 +237,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </form>
 
           <p className="mt-4 text-center text-[11px] text-slate-500">
-            Admin / Manager session verified by Supabase.
+            Admin / Manager session verified automatically by Supabase.
           </p>
         </div>
       </div>
@@ -395,7 +372,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="rounded-xl bg-slate-50 p-3">
                 <p className="font-semibold text-slate-500">Active Role</p>
                 <p className="mt-0.5 font-bold text-slate-900">
-                  PG Admin / Manager ({user.email || "admin@staypal.app"})
+                  PG Admin / Manager (Daily PIN Session)
                 </p>
               </div>
               <div className="rounded-xl bg-slate-50 p-3">

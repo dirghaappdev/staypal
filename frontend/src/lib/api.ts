@@ -23,7 +23,27 @@ import type {
 
 const MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_UPLOAD_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp", ".pdf"]);
-const KYC_BUCKET = "kyc-documents";
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Failed to read file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function dataUrlToBlobUrl(dataUrl: string): string {
+  const [header, base64] = dataUrl.split(",");
+  const mimeMatch = header?.match(/data:([^;]+)/);
+  const mime = mimeMatch ? mimeMatch[1] : "application/octet-stream";
+  const binary = atob(base64 || "");
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: mime });
+  return URL.createObjectURL(blob);
+}
 
 const SHARING_BED_DEFAULTS: Record<SharingType, number> = {
   single: 1,
@@ -1637,15 +1657,8 @@ export const api = {
     }
 
     const safeFileName = payload.file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const storagePath = `${user.id}/${tenantId}/${Date.now()}-${safeFileName}`;
-
-    const { error: storageErr } = await supabase.storage
-      .from(KYC_BUCKET)
-      .upload(storagePath, payload.file, {
-        contentType: payload.file.type || "application/octet-stream",
-        upsert: false,
-      });
-    throwIfError(storageErr, "Failed to upload document file.");
+    const storagePath = `db/${tenantId}/${Date.now()}-${safeFileName}`;
+    const dataUrl = await readFileAsDataUrl(payload.file);
 
     const { data: docRow, error: dbErr } = await supabase
       .from("tenant_documents")
@@ -1662,28 +1675,26 @@ export const api = {
       .select("id, tenant_id, doc_type, doc_number, file_name, content_type, file_size, uploaded_at")
       .single();
 
-    if (dbErr || !docRow) {
-      await supabase.storage.from(KYC_BUCKET).remove([storagePath]);
-      throw new Error(dbErr?.message || "Failed to save document metadata.");
+    throwIfError(dbErr, "Failed to save document metadata.");
+    const createdDoc = docRow as TenantDocument;
+
+    const { error: fileErr } = await supabase.from("tenant_document_files").insert({
+      document_id: createdDoc.id,
+      data_url: dataUrl,
+    });
+
+    if (fileErr) {
+      await supabase.from("tenant_documents").delete().eq("id", createdDoc.id);
+      throw new Error(fileErr.message || "Failed to store document file.");
     }
 
-    return docRow as TenantDocument;
+    return createdDoc;
   },
 
   deleteDocument: async (docId: number): Promise<void> => {
     await requireAuthenticatedUser();
-    const { data: docRow, error: fetchErr } = await supabase
-      .from("tenant_documents")
-      .select("storage_path")
-      .eq("id", docId)
-      .single();
-    throwIfError(fetchErr, "Document not found.");
-    const storagePath = (docRow as { storage_path: string }).storage_path;
-
     const { error: delErr } = await supabase.from("tenant_documents").delete().eq("id", docId);
     throwIfError(delErr, "Failed to delete document record.");
-
-    await supabase.storage.from(KYC_BUCKET).remove([storagePath]);
   },
 
   setKycStatus: async (tenantId: number, kyc_verified: boolean) => {
@@ -1698,20 +1709,15 @@ export const api = {
 
   getDocumentSignedUrl: async (docId: number): Promise<string> => {
     await requireAuthenticatedUser();
-    const { data: docRow, error: fetchErr } = await supabase
-      .from("tenant_documents")
-      .select("storage_path")
-      .eq("id", docId)
+    const { data, error } = await supabase
+      .from("tenant_document_files")
+      .select("data_url")
+      .eq("document_id", docId)
       .single();
-    throwIfError(fetchErr, "Document not found.");
-    const storagePath = (docRow as { storage_path: string }).storage_path;
-
-    const { data, error: signErr } = await supabase.storage
-      .from(KYC_BUCKET)
-      .createSignedUrl(storagePath, 3600);
-    throwIfError(signErr, "Failed to generate secure document link.");
-    if (!data?.signedUrl) throw new Error("Failed to generate secure document link.");
-    return data.signedUrl;
+    throwIfError(error, "Document file not found.");
+    const row = data as { data_url?: string } | null;
+    if (!row?.data_url) throw new Error("Document file not found.");
+    return dataUrlToBlobUrl(row.data_url);
   },
 
   // Payments
