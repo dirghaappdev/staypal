@@ -109,6 +109,8 @@ export interface Tenant {
   room_number: string | null;
   bed_code?: string | null;
   bed_label: string | null;
+  category_code?: string | null;
+  category_name?: string | null;
   move_in_date: string;
   move_out_date: string | null;
   monthly_rent: number;

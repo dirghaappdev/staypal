@@ -79,7 +79,7 @@ export default function TenantsPage() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, phone, company, or room..."
+            placeholder="Search name, phone, bed ID, or category..."
             className="input-field bg-white pl-10 shadow-sm"
           />
         </div>
@@ -158,6 +158,16 @@ export default function TenantsPage() {
                       • {t.phone}
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      {t.bed_code && (
+                        <span className="inline-flex items-center rounded-full bg-teal-50 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-teal-800 ring-1 ring-teal-200/80">
+                          {t.bed_code}
+                        </span>
+                      )}
+                      {t.category_name && (
+                        <span className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+                          {t.category_name}
+                        </span>
+                      )}
                       <TenantStatusBadge status={t.status} />
                       <KycBadge verified={t.kyc_verified} />
                       <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">

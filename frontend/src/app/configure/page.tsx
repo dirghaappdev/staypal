@@ -65,40 +65,51 @@ type WizardStep = 1 | 2 | 3;
 
 const STARTER_CATEGORIES: Array<Omit<DraftBedCategory, "clientId" | "id">> = [
   {
-    code: "A1",
+    code: "BREEZE",
     name: "Window AC Deluxe",
     description: "AC room corner window bed",
     default_rent: 8000,
     color: "teal",
   },
   {
-    code: "B1",
+    code: "HAVEN",
     name: "Attached Bath Pod",
     description: "Bedroom bed with en-suite bath",
     default_rent: 7200,
     color: "indigo",
   },
   {
-    code: "C1",
+    code: "SKYLINE",
     name: "Balcony View",
     description: "Private balcony side bed",
     default_rent: 6800,
     color: "emerald",
   },
   {
-    code: "D1",
+    code: "LOUNGE",
     name: "Standard Hall",
     description: "Spacious hall sharing bed",
     default_rent: 6200,
     color: "amber",
   },
   {
-    code: "E1",
+    code: "COSY",
     name: "Economy Twin",
     description: "Value sharing bed",
     default_rent: 5500,
     color: "slate",
   },
+];
+
+const EXTRA_CATCHY_CATEGORIES: Array<{ code: string; name: string; default_rent: number }> = [
+  { code: "SUNLIT", name: "Sunlit Corner", default_rent: 7500 },
+  { code: "SERENE", name: "Quiet Inner Pod", default_rent: 6800 },
+  { code: "OASIS", name: "Cool Breeze Wing", default_rent: 7200 },
+  { code: "NEST", name: "Cozy Nook", default_rent: 6200 },
+  { code: "VISTA", name: "Front View", default_rent: 7000 },
+  { code: "SUMMIT", name: "Upper Wing", default_rent: 6500 },
+  { code: "MEADOW", name: "Fresh Air Bed", default_rent: 6000 },
+  { code: "ZENITH", name: "Executive Suite", default_rent: 8500 },
 ];
 
 const CATEGORY_COLORS = ["teal", "indigo", "emerald", "amber", "rose", "slate"];
@@ -404,17 +415,20 @@ function ConfigurePgContent() {
   // Bed Category Handlers
   const handleAddCategory = () => {
     const nextIdx = categories.length;
-    const letter = String.fromCharCode(65 + (nextIdx % 26));
-    const code = `${letter}1`;
+    const existingCodes = new Set(categories.map((c) => c.code.trim().toUpperCase()));
+    const preset = EXTRA_CATCHY_CATEGORIES.find((p) => !existingCodes.has(p.code));
+    const code = preset ? preset.code : `TIER${nextIdx + 1}`;
+    const name = preset ? preset.name : `Custom Tier ${nextIdx + 1}`;
+    const defaultRent = preset ? preset.default_rent : 6500;
     setCategories((prev) => [
       ...prev,
       {
         clientId: makeClientId(),
         id: null,
         code,
-        name: `Category ${code}`,
+        name,
         description: "",
-        default_rent: 6500,
+        default_rent: defaultRent,
         color: CATEGORY_COLORS[nextIdx % CATEGORY_COLORS.length],
       },
     ]);
@@ -707,18 +721,24 @@ function ConfigurePgContent() {
     nextCategoryClientId: string
   ) => {
     const cat = categories.find((c) => c.clientId === nextCategoryClientId) || null;
+    const usedCodes = collectUsedBedCodes(flats);
     updateFlat(flatClientId, (f) => ({
       ...f,
-      beds: f.beds.map((b) =>
-        b.clientId === bedClientId
-          ? {
-              ...b,
-              category_id: cat?.id ?? null,
-              category_client_id: cat?.clientId ?? null,
-              monthly_rent: cat ? cat.default_rent : b.monthly_rent,
-            }
-          : b
-      ),
+      beds: f.beds.map((b, idx) => {
+        if (b.clientId !== bedClientId) return b;
+        let nextBedCode = b.bed_code;
+        if (cat && b.status !== "occupied") {
+          usedCodes.delete(b.bed_code.trim().toUpperCase());
+          nextBedCode = buildUniqueBedCode(f.room_number, cat.code, idx, usedCodes);
+        }
+        return {
+          ...b,
+          bed_code: nextBedCode,
+          category_id: cat?.id ?? null,
+          category_client_id: cat?.clientId ?? null,
+          monthly_rent: cat ? cat.default_rent : b.monthly_rent,
+        };
+      }),
     }));
   };
 
@@ -1016,7 +1036,7 @@ function ConfigurePgContent() {
               <div>
                 <h2 className="text-sm font-bold text-slate-900">Bed Categories</h2>
                 <p className="text-[11px] text-slate-500">
-                  Create catchy bed tiers (A1, B1, C1...) before adding beds.
+                  Use catchy names (BREEZE, SKYLINE...) so bed IDs and customers are easy to spot.
                 </p>
               </div>
               <button
@@ -1040,12 +1060,12 @@ function ConfigurePgContent() {
                       value={cat.code}
                       onChange={(e) =>
                         handleUpdateCategory(cat.clientId, {
-                          code: e.target.value.toUpperCase().slice(0, 10),
+                          code: e.target.value.toUpperCase().slice(0, 12),
                         })
                       }
-                      placeholder="A1"
-                      aria-label="Category code"
-                      className="w-16 shrink-0 rounded-xl border border-teal-200 bg-white px-2 py-2 text-center font-mono text-xs font-bold uppercase text-teal-800 focus:border-teal-600 focus:outline-none"
+                      placeholder="BREEZE"
+                      aria-label="Category tag"
+                      className="w-24 shrink-0 rounded-xl border border-teal-200 bg-white px-2 py-2 text-center font-mono text-xs font-bold uppercase text-teal-800 focus:border-teal-600 focus:outline-none"
                     />
                     <input
                       value={cat.name}
@@ -1285,7 +1305,7 @@ function ConfigurePgContent() {
                   onChange={(e) => setGeneratorBedCategoryClientId(e.target.value)}
                   className="input-field text-xs"
                 >
-                  <option value="auto">Rotate (A1, B1...)</option>
+                  <option value="auto">Rotate catchy tiers</option>
                   {categories.map((c) => (
                     <option key={c.clientId} value={c.clientId}>
                       {c.code} • {c.name}
@@ -1623,7 +1643,7 @@ function ConfigurePgContent() {
                                       }))
                                     }
                                     placeholder="ID"
-                                    className="w-24 shrink-0 rounded-lg border border-teal-200 bg-teal-50/60 px-2 py-1 font-mono text-[11px] font-bold uppercase text-teal-900 focus:border-teal-600 focus:bg-white focus:outline-none"
+                                    className="w-28 shrink-0 rounded-lg border border-teal-200 bg-teal-50/60 px-2 py-1 font-mono text-[11px] font-bold uppercase text-teal-900 focus:border-teal-600 focus:bg-white focus:outline-none"
                                   />
                                   <input
                                     value={bed.bed_label}

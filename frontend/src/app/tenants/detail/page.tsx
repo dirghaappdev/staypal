@@ -278,6 +278,17 @@ function TenantDetailContent() {
               • {tenant.phone}
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
+              {tenant.bed_code && (
+                <span className="inline-flex items-center rounded-full bg-teal-50 px-2.5 py-0.5 font-mono text-[11px] font-bold uppercase text-teal-800 ring-1 ring-teal-200">
+                  {tenant.bed_code}
+                </span>
+              )}
+              {tenant.category_name && (
+                <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
+                  {tenant.category_code ? `${tenant.category_code} • ` : ""}
+                  {tenant.category_name}
+                </span>
+              )}
               <TenantStatusBadge status={tenant.status} />
               <KycBadge verified={tenant.kyc_verified} />
             </div>
