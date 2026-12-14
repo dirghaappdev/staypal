@@ -13,6 +13,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { MaharashtraCitySelect } from "@/components/MaharashtraCitySelect";
 import { DOC_TYPE_LABELS, formatDate, formatINR, getFlatTypeDisplay, getTodayISO } from "@/lib/format";
 import type { DocType, GenderType, PaymentMethod, Room } from "@/types";
 
@@ -43,6 +44,7 @@ function RegisterTenantContent() {
 
   const [emergencyName, setEmergencyName] = useState("");
   const [emergencyPhone, setEmergencyPhone] = useState("");
+  const [city, setCity] = useState("");
   const [permanentAddress, setPermanentAddress] = useState("");
 
   const [selectedFloor, setSelectedFloor] = useState<string>("");
@@ -211,6 +213,7 @@ function RegisterTenantContent() {
         company_or_college: companyOrCollege || undefined,
         emergency_contact_name: emergencyName || undefined,
         emergency_contact_phone: emergencyPhone || undefined,
+        city: city.trim() || undefined,
         permanent_address: permanentAddress || undefined,
         room_id: selectedRoomId,
         bed_id: selectedBedId,
@@ -326,6 +329,12 @@ function RegisterTenantContent() {
                 <p className="font-semibold text-slate-800">
                   {emergencyName || "—"} {emergencyPhone ? `(${emergencyPhone})` : ""}
                 </p>
+              </div>
+            )}
+            {city.trim() && (
+              <div>
+                <p className="text-slate-500">City (Maharashtra)</p>
+                <p className="font-semibold text-slate-800">{city.trim()}</p>
               </div>
             )}
             {permanentAddress && (
@@ -721,6 +730,12 @@ function RegisterTenantContent() {
                 placeholder="+91 98..."
                 className="input-field"
               />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                City (Maharashtra Tier 1 / 2 / 3)
+              </label>
+              <MaharashtraCitySelect value={city} onChange={setCity} />
             </div>
             <div className="sm:col-span-2">
               <label className="mb-1 block text-xs font-semibold text-slate-700">

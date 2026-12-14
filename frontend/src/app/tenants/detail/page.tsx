@@ -440,6 +440,12 @@ function TenantDetailContent() {
                   {tenant.move_out_date ? ` • Out ${formatDate(tenant.move_out_date)}` : ""}
                 </dd>
               </div>
+              {tenant.city && (
+                <div>
+                  <dt className="text-[11px] font-medium text-slate-500">Home City</dt>
+                  <dd className="text-xs font-semibold text-slate-800">{tenant.city}</dd>
+                </div>
+              )}
               <div className="sm:col-span-2">
                 <dt className="text-[11px] font-medium text-slate-500">Permanent Address</dt>
                 <dd className="text-xs text-slate-800">{tenant.permanent_address || "—"}</dd>

@@ -102,6 +102,7 @@ export interface Tenant {
   company_or_college: string | null;
   emergency_contact_name: string | null;
   emergency_contact_phone: string | null;
+  city?: string | null;
   permanent_address: string | null;
   room_id: number | null;
   bed_id: number | null;
@@ -179,4 +180,5 @@ export interface DashboardSummary {
 export interface PgSettings {
   upi_id: string;
   payee_name: string;
+  city?: string | null;
 }

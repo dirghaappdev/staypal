@@ -23,6 +23,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { MaharashtraCitySelect } from "@/components/MaharashtraCitySelect";
 import { FLAT_TYPE_LABELS, formatINR, getFlatTypeDisplay } from "@/lib/format";
 import type { BedCategory, BedStatus, BedTenantSummary, FlatType, Room } from "@/types";
 
@@ -282,6 +283,7 @@ function ConfigurePgContent() {
   const [categoriesDirty, setCategoriesDirty] = useState(false);
 
   // Step 2: Floors & Rooms per Floor
+  const [pgCity, setPgCity] = useState<string>("");
   const [floorCount, setFloorCount] = useState<number>(2);
   const [includeGroundFloor, setIncludeGroundFloor] = useState<boolean>(false);
   const [selectedFloors, setSelectedFloors] = useState<string[]>(["1st Floor", "2nd Floor"]);
@@ -293,6 +295,7 @@ function ConfigurePgContent() {
   const [generatorCustomLabel, setGeneratorCustomLabel] = useState("");
   const [generatorBedsPerFlat, setGeneratorBedsPerFlat] = useState<number>(4);
   const [generatorBedCategoryClientId, setGeneratorBedCategoryClientId] = useState<string>("auto");
+  const [categoryMixCounts, setCategoryMixCounts] = useState<Record<string, number>>({});
   const [generatorDeposit, setGeneratorDeposit] = useState<number>(12000);
 
   // Step 3: Flats & Beds (Mobile Accordion + Single-Floor Focus)
@@ -306,7 +309,11 @@ function ConfigurePgContent() {
   const loadConfig = useCallback(async () => {
     try {
       setError(null);
-      const data = await api.getPgConfig();
+      const [data, settingsData] = await Promise.all([
+        api.getPgConfig(),
+        api.getSettings().catch(() => ({ upi_id: "", payee_name: "PGNest", city: null })),
+      ]);
+      setPgCity(settingsData.city || "");
 
       let loadedCats: DraftBedCategory[] = data.categories.map(dbCatToDraft);
       let catsAreDirty = false;
@@ -557,9 +564,22 @@ function ConfigurePgContent() {
     const roomNum = nextFlatNumber(floor, existingNumbers);
     existingNumbers.add(roomNum);
 
-    const beds: DraftBed[] = Array.from({ length: bedsCount }, (_, idx) => {
+    const bedsSpecCats: DraftBedCategory[] = [];
+    if (generatorBedCategoryClientId === "mix" && categories.length > 0) {
+      for (const c of categories) {
+        const count = Math.max(0, Number(categoryMixCounts[c.clientId] || 0));
+        for (let k = 0; k < count; k += 1) {
+          bedsSpecCats.push(c);
+        }
+      }
+    }
+
+    const effectiveBedsCount = bedsSpecCats.length > 0 ? bedsSpecCats.length : bedsCount;
+    const beds: DraftBed[] = Array.from({ length: effectiveBedsCount }, (_, idx) => {
       const chosenCat =
-        generatorBedCategoryClientId === "auto"
+        bedsSpecCats.length > 0
+          ? bedsSpecCats[idx]
+          : generatorBedCategoryClientId === "auto"
           ? categories[idx % Math.max(1, categories.length)]
           : categories.find((c) => c.clientId === generatorBedCategoryClientId) ||
             categories[0];
@@ -867,6 +887,7 @@ function ConfigurePgContent() {
         })),
         deleted_flat_ids: deletedFlatIds,
       });
+      await api.updateSettings({ city: pgCity.trim() || null });
 
       const refreshedCats = saved.categories.map(dbCatToDraft);
       const refreshedCatById = new Map<number, DraftBedCategory>();
@@ -1124,8 +1145,21 @@ function ConfigurePgContent() {
             <div>
               <h2 className="text-sm font-bold text-slate-900">Building Layout</h2>
               <p className="text-[11px] text-slate-500">
-                Set floors, rooms per floor, and beds per room.
+                Set PG city, floors, rooms per floor, and beds per room.
               </p>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                PG City (Maharashtra Tier 1 / 2 / 3)
+              </label>
+              <MaharashtraCitySelect
+                value={pgCity}
+                onChange={(val) => {
+                  setPgCity(val);
+                  setDirty(true);
+                }}
+              />
             </div>
 
             {/* Steppers: Floors & Rooms/Floor & Beds/Room */}
@@ -1299,17 +1333,36 @@ function ConfigurePgContent() {
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Bed Category
+                  Beds in Each Room
                 </label>
                 <select
                   value={generatorBedCategoryClientId}
-                  onChange={(e) => setGeneratorBedCategoryClientId(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setGeneratorBedCategoryClientId(nextVal);
+                    if (nextVal === "mix" && categories.length > 0) {
+                      const totalExisting = Object.values(categoryMixCounts).reduce(
+                        (s, n) => s + (n || 0),
+                        0
+                      );
+                      if (totalExisting === 0) {
+                        const seeded: Record<string, number> = {};
+                        const targetTotal = Math.max(1, generatorBedsPerFlat || 2);
+                        for (let i = 0; i < targetTotal; i += 1) {
+                          const cat = categories[i % categories.length];
+                          seeded[cat.clientId] = (seeded[cat.clientId] || 0) + 1;
+                        }
+                        setCategoryMixCounts(seeded);
+                      }
+                    }
+                  }}
                   className="input-field text-xs"
                 >
                   <option value="auto">Rotate catchy tiers</option>
+                  <option value="mix">Custom mix per room</option>
                   {categories.map((c) => (
                     <option key={c.clientId} value={c.clientId}>
-                      {c.code} • {c.name}
+                      All {c.code} • {c.name}
                     </option>
                   ))}
                 </select>
@@ -1327,6 +1380,79 @@ function ConfigurePgContent() {
                 />
               </div>
             </div>
+
+            {generatorBedCategoryClientId === "mix" && categories.length > 0 && (
+              <div className="space-y-2 rounded-2xl border border-teal-100 bg-teal-50/40 p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-teal-900">Mix categories inside each room</span>
+                  <span className="font-mono font-semibold text-teal-700">
+                    {generatorBedsPerFlat} beds/room
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {categories.map((c) => {
+                    const cnt = Math.max(0, Number(categoryMixCounts[c.clientId] || 0));
+                    return (
+                      <div
+                        key={c.clientId}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono text-[11px] font-bold text-teal-800">
+                            {c.code}
+                          </span>
+                          <span className="ml-1.5 text-xs font-medium text-slate-700">
+                            {c.name}
+                          </span>
+                          <span className="ml-1.5 font-mono text-[10px] text-slate-500">
+                            ({formatINR(c.default_rent)})
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextMap = {
+                                ...categoryMixCounts,
+                                [c.clientId]: Math.max(0, cnt - 1),
+                              };
+                              const nextTotal = Object.values(nextMap).reduce(
+                                (s, n) => s + (n || 0),
+                                0
+                              );
+                              if (nextTotal < 1) return;
+                              setCategoryMixCounts(nextMap);
+                              setGeneratorBedsPerFlat(nextTotal);
+                            }}
+                            className="rounded-lg border border-slate-200 p-1 text-slate-600 active:scale-95"
+                          >
+                            <Minus className="h-3 w-3" />
+                          </button>
+                          <span className="w-5 text-center font-mono text-xs font-bold text-slate-900">
+                            {cnt}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextTotal = generatorBedsPerFlat + 1;
+                              if (nextTotal > 20) return;
+                              setCategoryMixCounts({
+                                ...categoryMixCounts,
+                                [c.clientId]: cnt + 1,
+                              });
+                              setGeneratorBedsPerFlat(nextTotal);
+                            }}
+                            className="rounded-lg border border-slate-200 p-1 text-slate-600 active:scale-95"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex gap-2.5">
@@ -1435,6 +1561,13 @@ function ConfigurePgContent() {
                   minRent === maxRent
                     ? formatINR(minRent)
                     : `${formatINR(minRent)}–${formatINR(maxRent)}`;
+                const catCounts = new Map<string, number>();
+                for (const b of flat.beds) {
+                  const cat = categories.find((c) => c.clientId === b.category_client_id);
+                  if (cat?.code) {
+                    catCounts.set(cat.code, (catCounts.get(cat.code) || 0) + 1);
+                  }
+                }
 
                 return (
                   <div key={flat.clientId} className="app-card overflow-hidden">
@@ -1471,6 +1604,18 @@ function ConfigurePgContent() {
                             {rentSummary}/mo
                           </span>
                         </p>
+                        {catCounts.size > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {Array.from(catCounts.entries()).map(([code, qty]) => (
+                              <span
+                                key={code}
+                                className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-700"
+                              >
+                                {code}×{qty}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1.5">
@@ -1618,6 +1763,9 @@ function ConfigurePgContent() {
                         </div>
 
                         {/* Compact Bed Rows */}
+                        <p className="text-[11px] text-slate-500">
+                          Mix categories freely — each bed in this room can use its own tier &amp; rent.
+                        </p>
                         <div className="space-y-2">
                           {flat.beds.map((bed) => {
                             const occupied = bed.status === "occupied";

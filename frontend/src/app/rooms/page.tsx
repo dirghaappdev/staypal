@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { FLAT_TYPE_LABELS, formatINR, getFlatTypeDisplay, SHARING_LABELS } from "@/lib/format";
-import type { Bed, FlatType, Room, SharingType } from "@/types";
+import type { Bed, BedCategory, FlatType, Room, SharingType } from "@/types";
 
 const SHARING_DEFAULTS: Record<SharingType, number> = {
   single: 1,
@@ -37,6 +37,7 @@ const COMMON_AMENITIES = [
 
 export default function RoomsPage() {
   const [rooms, setRooms] = useState<Room[]>([]);
+  const [categories, setCategories] = useState<BedCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
@@ -53,6 +54,9 @@ export default function RoomsPage() {
   const [securityDeposit, setSecurityDeposit] = useState("12000");
   const [selectedAmenities, setSelectedAmenities] = useState<string[]>(["WiFi", "Wardrobe"]);
   const [notes, setNotes] = useState("");
+  const [draftRoomBeds, setDraftRoomBeds] = useState<
+    Array<{ bed_label: string; category_id: number | null; monthly_rent: string }>
+  >([]);
 
   // Move Resident to Another Bed Modal
   const [moveSource, setMoveSource] = useState<{ room: Room; bed: Bed } | null>(null);
@@ -62,25 +66,66 @@ export default function RoomsPage() {
   const [moveUpdateRent, setMoveUpdateRent] = useState<boolean>(true);
   const [moving, setMoving] = useState(false);
 
+  const buildDraftBeds = useCallback(
+    (count: number, fallbackRent: string, cats: BedCategory[]) => {
+      const clamped = Math.max(1, Math.min(10, count || 1));
+      return Array.from({ length: clamped }, (_, idx) => {
+        const cat = cats.length > 0 ? cats[idx % cats.length] : null;
+        return {
+          bed_label: `Bed ${idx + 1}`,
+          category_id: cat ? cat.id : null,
+          monthly_rent: cat ? String(cat.default_rent) : fallbackRent || "6200",
+        };
+      });
+    },
+    []
+  );
+
   const loadRooms = useCallback(async () => {
     try {
       setError(null);
-      const data = await api.listRooms();
+      const [data, cats] = await Promise.all([
+        api.listRooms(),
+        api.listBedCategories().catch(() => [] as BedCategory[]),
+      ]);
       setRooms(data);
+      setCategories(cats);
+      setDraftRoomBeds((prev) =>
+        prev.length > 0 ? prev : buildDraftBeds(5, "6200", cats)
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load rooms.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [buildDraftBeds]);
 
   useEffect(() => {
     loadRooms();
   }, [loadRooms]);
 
+  const syncDraftBedCount = (nextCount: number) => {
+    const clamped = Math.max(1, Math.min(10, nextCount || 1));
+    setTotalBeds(clamped);
+    setDraftRoomBeds((prev) => {
+      if (prev.length === clamped) return prev;
+      if (prev.length > clamped) return prev.slice(0, clamped);
+      const extras = Array.from({ length: clamped - prev.length }, (_, offset) => {
+        const idx = prev.length + offset;
+        const cat = categories.length > 0 ? categories[idx % categories.length] : null;
+        return {
+          bed_label: `Bed ${idx + 1}`,
+          category_id: cat ? cat.id : null,
+          monthly_rent: cat ? String(cat.default_rent) : monthlyRent || "6200",
+        };
+      });
+      return [...prev, ...extras];
+    });
+  };
+
   const handleSharingChange = (type: SharingType) => {
     setSharingType(type);
-    setTotalBeds(SHARING_DEFAULTS[type]);
+    syncDraftBedCount(SHARING_DEFAULTS[type]);
   };
 
   const toggleAmenity = (item: string) => {
@@ -94,22 +139,41 @@ export default function RoomsPage() {
     try {
       setSubmitting(true);
       setError(null);
+      const catById = new Map(categories.map((c) => [c.id, c]));
+      const cleanRoomNum = roomNumber.trim();
+      const bedsPayload = draftRoomBeds.map((b, idx) => {
+        const cat = b.category_id != null ? catById.get(b.category_id) : undefined;
+        const tag = (cat?.code || "BED").replace(/[^A-Z0-9]/gi, "").toUpperCase();
+        return {
+          bed_code: `${cleanRoomNum}-${tag}-${idx + 1}`,
+          bed_label: b.bed_label.trim() || `Bed ${idx + 1}`,
+          category_id: b.category_id ?? null,
+          monthly_rent: Number(b.monthly_rent || monthlyRent || 6200),
+        };
+      });
+      const minRent =
+        bedsPayload.length > 0
+          ? Math.min(...bedsPayload.map((b) => b.monthly_rent))
+          : Number(monthlyRent);
+
       await api.createRoom({
-        room_number: roomNumber,
+        room_number: cleanRoomNum,
         floor,
         flat_type: flatType,
         flat_type_label: flatType === "other" && flatTypeLabel.trim() ? flatTypeLabel.trim() : undefined,
         sharing_type: sharingType,
-        total_beds: totalBeds,
-        monthly_rent: Number(monthlyRent),
+        total_beds: bedsPayload.length,
+        monthly_rent: minRent,
         security_deposit: Number(securityDeposit || 0),
         amenities: selectedAmenities,
         notes: notes || undefined,
+        beds: bedsPayload,
       });
       setShowModal(false);
       setRoomNumber("");
       setFlatTypeLabel("");
       setNotes("");
+      setDraftRoomBeds(buildDraftBeds(SHARING_DEFAULTS[sharingType], monthlyRent, categories));
       await loadRooms();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create room.");
@@ -308,6 +372,15 @@ export default function RoomsPage() {
               minBedRent === maxBedRent
                 ? `${formatINR(minBedRent)}/mo`
                 : `${formatINR(minBedRent)}–${formatINR(maxBedRent)}/mo`;
+            const roomCatSummary = new Map<string, number>();
+            for (const b of room.beds) {
+              if (b.category_code) {
+                roomCatSummary.set(
+                  b.category_code,
+                  (roomCatSummary.get(b.category_code) || 0) + 1
+                );
+              }
+            }
 
             return (
               <div key={room.id} className="app-card p-4 sm:p-5">
@@ -329,6 +402,18 @@ export default function RoomsPage() {
                       <span className="font-mono font-semibold text-slate-700">{rentLabel}</span>{" "}
                       • Dep {formatINR(room.security_deposit)}
                     </p>
+                    {roomCatSummary.size > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {Array.from(roomCatSummary.entries()).map(([code, qty]) => (
+                          <span
+                            key={code}
+                            className="rounded-md bg-teal-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-teal-800 ring-1 ring-teal-200/70"
+                          >
+                            {code} × {qty}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 <button
                   type="button"
@@ -559,7 +644,7 @@ export default function RoomsPage() {
                     max={10}
                     required
                     value={totalBeds}
-                    onChange={(e) => setTotalBeds(Number(e.target.value))}
+                    onChange={(e) => syncDraftBedCount(Number(e.target.value))}
                     className="input-field font-mono"
                   />
                 </div>
@@ -589,6 +674,84 @@ export default function RoomsPage() {
                   />
                 </div>
               </div>
+
+              {draftRoomBeds.length > 0 && (
+                <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/80 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-800">
+                      Beds &amp; Categories in This Room
+                    </span>
+                    <span className="text-[10px] font-medium text-slate-500">
+                      Mix categories per bed
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {draftRoomBeds.map((b, idx) => (
+                      <div
+                        key={idx}
+                        className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-2"
+                      >
+                        <input
+                          value={b.bed_label}
+                          onChange={(e) =>
+                            setDraftRoomBeds((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, bed_label: e.target.value } : item
+                              )
+                            )
+                          }
+                          placeholder={`Bed ${idx + 1}`}
+                          className="w-24 rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
+                        />
+                        <select
+                          value={b.category_id ?? ""}
+                          onChange={(e) => {
+                            const catId = e.target.value ? Number(e.target.value) : null;
+                            const chosen = categories.find((c) => c.id === catId);
+                            setDraftRoomBeds((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? {
+                                      ...item,
+                                      category_id: catId,
+                                      monthly_rent: chosen
+                                        ? String(chosen.default_rent)
+                                        : item.monthly_rent,
+                                    }
+                                  : item
+                              )
+                            );
+                          }}
+                          className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700"
+                        >
+                          <option value="">No category</option>
+                          {categories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.code} • {c.name}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
+                          <span className="text-[11px] text-slate-400">₹</span>
+                          <input
+                            type="number"
+                            min={100}
+                            value={b.monthly_rent}
+                            onChange={(e) =>
+                              setDraftRoomBeds((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, monthly_rent: e.target.value } : item
+                                )
+                              )
+                            }
+                            className="w-16 bg-transparent text-right font-mono text-xs font-bold text-slate-900 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">

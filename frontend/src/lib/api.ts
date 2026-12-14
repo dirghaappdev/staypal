@@ -142,6 +142,7 @@ interface RawTenant {
   company_or_college: string | null;
   emergency_contact_name: string | null;
   emergency_contact_phone: string | null;
+  city: string | null;
   permanent_address: string | null;
   room_id: number | null;
   bed_id: number | null;
@@ -292,6 +293,7 @@ function hydrateTenants(
       company_or_college: t.company_or_college,
       emergency_contact_name: t.emergency_contact_name,
       emergency_contact_phone: t.emergency_contact_phone,
+      city: t.city || null,
       permanent_address: t.permanent_address,
       room_id: t.room_id,
       bed_id: t.bed_id,
@@ -597,6 +599,7 @@ export const api = {
         emergency_contact_name: "Sunita Kulkarni",
         emergency_contact_phone: "+91 98230 22222",
         permanent_address: "Kothrud, Pune, Maharashtra",
+        city: "Pune",
         room_number: "102",
         move_in_date: daysAgoISO(20),
         deposit_paid: true,
@@ -661,6 +664,7 @@ export const api = {
           company_or_college: spec.company_or_college,
           emergency_contact_name: spec.emergency_contact_name,
           emergency_contact_phone: spec.emergency_contact_phone,
+          city: "city" in spec ? (spec as { city?: string }).city || null : null,
           permanent_address: spec.permanent_address,
           room_id: room.id,
           bed_id: bed.id,
@@ -1316,6 +1320,7 @@ export const api = {
           t.phone.toLowerCase().includes(term) ||
           (t.email && t.email.toLowerCase().includes(term)) ||
           (t.company_or_college && t.company_or_college.toLowerCase().includes(term)) ||
+          (t.city && t.city.toLowerCase().includes(term)) ||
           (t.room_snapshot && t.room_snapshot.toLowerCase().includes(term)) ||
           (room?.room_number && room.room_number.toLowerCase().includes(term)) ||
           (bed?.bed_code && bed.bed_code.toLowerCase().includes(term)) ||
@@ -1406,6 +1411,7 @@ export const api = {
     company_or_college?: string;
     emergency_contact_name?: string;
     emergency_contact_phone?: string;
+    city?: string;
     permanent_address?: string;
     room_id: number;
     bed_id: number;
@@ -1471,6 +1477,7 @@ export const api = {
         company_or_college: payload.company_or_college || null,
         emergency_contact_name: payload.emergency_contact_name || null,
         emergency_contact_phone: payload.emergency_contact_phone || null,
+        city: payload.city?.trim() || null,
         permanent_address: payload.permanent_address || null,
         room_id: room.id,
         bed_id: bed.id,
@@ -1541,6 +1548,7 @@ export const api = {
       company_or_college: string;
       emergency_contact_name: string;
       emergency_contact_phone: string;
+      city: string;
       permanent_address: string;
       monthly_rent: number;
       security_deposit: number;
@@ -2020,21 +2028,29 @@ export const api = {
     const user = await requireAuthenticatedUser();
     const { data, error } = await supabase
       .from("pg_settings")
-      .select("upi_id, payee_name")
+      .select("upi_id, payee_name, city")
       .eq("owner_id", user.id)
       .maybeSingle();
     throwIfError(error, "Failed to load settings.");
     if (!data) {
-      return { upi_id: "", payee_name: "PGNest" };
+      return { upi_id: "", payee_name: "PGNest", city: null };
     }
     return data as PgSettings;
   },
 
-  updateSettings: async (payload: PgSettings): Promise<PgSettings> => {
+  updateSettings: async (payload: Partial<PgSettings>): Promise<PgSettings> => {
     const user = await requireAuthenticatedUser();
+    const existing = await api.getSettings();
     const clean: PgSettings = {
-      upi_id: payload.upi_id.trim(),
-      payee_name: payload.payee_name.trim() || "PGNest",
+      upi_id: payload.upi_id !== undefined ? payload.upi_id.trim() : existing.upi_id,
+      payee_name:
+        payload.payee_name !== undefined
+          ? payload.payee_name.trim() || "PGNest"
+          : existing.payee_name,
+      city:
+        payload.city !== undefined
+          ? payload.city?.trim() || null
+          : existing.city ?? null,
     };
     const { data, error } = await supabase
       .from("pg_settings")
@@ -2043,10 +2059,11 @@ export const api = {
           owner_id: user.id,
           upi_id: clean.upi_id,
           payee_name: clean.payee_name,
+          city: clean.city,
         },
         { onConflict: "owner_id" }
       )
-      .select("upi_id, payee_name")
+      .select("upi_id, payee_name, city")
       .single();
     throwIfError(error, "Failed to save settings.");
     return data as PgSettings;
