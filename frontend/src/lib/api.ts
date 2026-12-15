@@ -14,6 +14,7 @@ import type {
   PgConfigFlatInput,
   PgConfigSummary,
   PgSettings,
+  PoliceVerificationStatus,
   RentPayment,
   Room,
   SharingType,
@@ -154,6 +155,12 @@ interface RawTenant {
   deposit_paid: boolean;
   status: "active" | "notice_period" | "checked_out";
   kyc_verified: boolean;
+  police_verification_status?: PoliceVerificationStatus | null;
+  police_station?: string | null;
+  police_verification_number?: string | null;
+  police_submitted_at?: string | null;
+  police_verified_at?: string | null;
+  police_notes?: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -310,6 +317,12 @@ function hydrateTenants(
       deposit_paid: t.deposit_paid,
       status: t.status,
       kyc_verified: t.kyc_verified,
+      police_verification_status: t.police_verification_status || "pending",
+      police_station: t.police_station || null,
+      police_verification_number: t.police_verification_number || null,
+      police_submitted_at: t.police_submitted_at || null,
+      police_verified_at: t.police_verified_at || null,
+      police_notes: t.police_notes || null,
       notes: t.notes,
       created_at: t.created_at,
       updated_at: t.updated_at,
@@ -1270,6 +1283,7 @@ export const api = {
     status?: string;
     room_id?: number;
     kyc_verified?: boolean;
+    police_verification_status?: PoliceVerificationStatus;
     search?: string;
   }): Promise<Tenant[]> => {
     await requireAuthenticatedUser();
@@ -1282,6 +1296,8 @@ export const api = {
     if (params?.room_id !== undefined) query = query.eq("room_id", params.room_id);
     if (params?.kyc_verified !== undefined)
       query = query.eq("kyc_verified", params.kyc_verified);
+    if (params?.police_verification_status !== undefined)
+      query = query.eq("police_verification_status", params.police_verification_status);
 
     const [tenantsRes, roomsRes, bedsRes, catsRes, docsRes, paymentsRes] = await Promise.all([
       query,
@@ -1321,6 +1337,9 @@ export const api = {
           (t.email && t.email.toLowerCase().includes(term)) ||
           (t.company_or_college && t.company_or_college.toLowerCase().includes(term)) ||
           (t.city && t.city.toLowerCase().includes(term)) ||
+          (t.police_station && t.police_station.toLowerCase().includes(term)) ||
+          (t.police_verification_number &&
+            t.police_verification_number.toLowerCase().includes(term)) ||
           (t.room_snapshot && t.room_snapshot.toLowerCase().includes(term)) ||
           (room?.room_number && room.room_number.toLowerCase().includes(term)) ||
           (bed?.bed_code && bed.bed_code.toLowerCase().includes(term)) ||
@@ -1421,6 +1440,12 @@ export const api = {
     deposit_paid: boolean;
     collect_initial_rent: boolean;
     payment_method?: PaymentMethod;
+    police_verification_status?: PoliceVerificationStatus;
+    police_station?: string;
+    police_verification_number?: string;
+    police_submitted_at?: string;
+    police_verified_at?: string;
+    police_notes?: string;
     notes?: string;
   }): Promise<Tenant> => {
     const user = await requireAuthenticatedUser();
@@ -1488,6 +1513,12 @@ export const api = {
         deposit_paid: payload.deposit_paid,
         status: "active",
         kyc_verified: false,
+        police_verification_status: payload.police_verification_status || "pending",
+        police_station: payload.police_station?.trim() || null,
+        police_verification_number: payload.police_verification_number?.trim() || null,
+        police_submitted_at: payload.police_submitted_at || null,
+        police_verified_at: payload.police_verified_at || null,
+        police_notes: payload.police_notes?.trim() || null,
         notes: payload.notes || null,
       })
       .select("id")
@@ -1555,6 +1586,12 @@ export const api = {
       deposit_paid: boolean;
       status: "active" | "notice_period";
       kyc_verified: boolean;
+      police_verification_status: PoliceVerificationStatus;
+      police_station: string | null;
+      police_verification_number: string | null;
+      police_submitted_at: string | null;
+      police_verified_at: string | null;
+      police_notes: string | null;
       notes: string;
     }>
   ): Promise<Tenant> => {

@@ -15,7 +15,13 @@ import {
 import { api } from "@/lib/api";
 import { MaharashtraCitySelect } from "@/components/MaharashtraCitySelect";
 import { DOC_TYPE_LABELS, formatDate, formatINR, getFlatTypeDisplay, getTodayISO } from "@/lib/format";
-import type { DocType, GenderType, PaymentMethod, Room } from "@/types";
+import type {
+  DocType,
+  GenderType,
+  PaymentMethod,
+  PoliceVerificationStatus,
+  Room,
+} from "@/types";
 
 interface QueuedDoc {
   id: string;
@@ -57,6 +63,9 @@ function RegisterTenantContent() {
   const [depositPaid, setDepositPaid] = useState(true);
   const [collectInitialRent, setCollectInitialRent] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("upi");
+  const [policeStatus, setPoliceStatus] = useState<PoliceVerificationStatus>("pending");
+  const [policeStation, setPoliceStation] = useState("");
+  const [policeRefNumber, setPoliceRefNumber] = useState("");
   const [notes, setNotes] = useState("");
 
   const [docType, setDocType] = useState<DocType>("aadhaar");
@@ -223,6 +232,14 @@ function RegisterTenantContent() {
         deposit_paid: depositPaid,
         collect_initial_rent: collectInitialRent,
         payment_method: paymentMethod,
+        police_verification_status: policeStatus,
+        police_station: policeStation.trim() || undefined,
+        police_verification_number: policeRefNumber.trim() || undefined,
+        police_submitted_at:
+          policeStatus === "submitted" || policeStatus === "verified"
+            ? getTodayISO()
+            : undefined,
+        police_verified_at: policeStatus === "verified" ? getTodayISO() : undefined,
         notes: notes || undefined,
       });
 
@@ -904,6 +921,51 @@ function RegisterTenantContent() {
               ))}
             </div>
           )}
+
+          <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-800">Police Verification Status</span>
+              <span className="text-[10px] font-medium text-slate-500">
+                Upload NOC / Receipt below
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  ["pending", "Pending"],
+                  ["submitted", "Submitted"],
+                  ["verified", "Verified"],
+                ] as [PoliceVerificationStatus, string][]
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setPoliceStatus(val)}
+                  className={`rounded-xl border py-2 text-xs font-bold transition active:scale-95 ${
+                    policeStatus === val
+                      ? "border-teal-700 bg-teal-700 text-white"
+                      : "border-slate-200 bg-white text-slate-700"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <input
+                value={policeStation}
+                onChange={(e) => setPoliceStation(e.target.value)}
+                placeholder="Police station (e.g. Hinjawadi PS)"
+                className="input-field bg-white text-xs"
+              />
+              <input
+                value={policeRefNumber}
+                onChange={(e) => setPoliceRefNumber(e.target.value)}
+                placeholder="PCC / Ack reference no. (optional)"
+                className="input-field bg-white font-mono text-xs"
+              />
+            </div>
+          </div>
 
           <div className="mt-3">
             <input

@@ -9,8 +9,10 @@ export type DocType =
   | "passport"
   | "voter_id"
   | "driving_license"
+  | "police_verification"
   | "photo"
   | "other";
+export type PoliceVerificationStatus = "pending" | "submitted" | "verified";
 export type PaymentType = "rent" | "deposit" | "maintenance" | "other";
 export type PaymentMethod = "upi" | "cash" | "bank_transfer" | "card" | "other";
 export type PaymentStatus = "pending" | "partial" | "paid" | "overdue";
@@ -119,6 +121,12 @@ export interface Tenant {
   deposit_paid: boolean;
   status: TenantStatus;
   kyc_verified: boolean;
+  police_verification_status: PoliceVerificationStatus;
+  police_station: string | null;
+  police_verification_number: string | null;
+  police_submitted_at: string | null;
+  police_verified_at: string | null;
+  police_notes: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;

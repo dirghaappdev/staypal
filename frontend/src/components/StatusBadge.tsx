@@ -33,6 +33,28 @@ export function KycBadge({ verified }: { verified: boolean }) {
   );
 }
 
+export function PoliceVerificationBadge({ status }: { status?: string | null }) {
+  if (status === "verified") {
+    return (
+      <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+        Police Verified
+      </span>
+    );
+  }
+  if (status === "submitted") {
+    return (
+      <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-200">
+        Police Submitted
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-200">
+      Police Pending
+    </span>
+  );
+}
+
 export function PaymentStatusBadge({ status }: { status: string }) {
   const styles: Record<string, string> = {
     paid: "bg-emerald-50 text-emerald-700 ring-emerald-200",

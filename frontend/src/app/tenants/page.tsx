@@ -6,7 +6,7 @@ import { ChevronRight, FileText, Search, Send, UserPlus, Users } from "lucide-re
 import { api } from "@/lib/api";
 import { formatDate, formatINR } from "@/lib/format";
 import type { Tenant } from "@/types";
-import { KycBadge, TenantStatusBadge } from "@/components/StatusBadge";
+import { KycBadge, PoliceVerificationBadge, TenantStatusBadge } from "@/components/StatusBadge";
 import { SharePaymentModal, type SharePaymentTarget } from "@/components/SharePaymentModal";
 
 const FILTER_CHIPS = [
@@ -15,6 +15,7 @@ const FILTER_CHIPS = [
   { id: "notice_period", label: "Notice" },
   { id: "checked_out", label: "Checked Out" },
   { id: "kyc_pending", label: "KYC Pending" },
+  { id: "police_pending", label: "Police Pending" },
 ];
 
 export default function TenantsPage() {
@@ -36,10 +37,12 @@ export default function TenantsPage() {
           ? activeChip
           : undefined;
       const kycParam = activeChip === "kyc_pending" ? false : undefined;
+      const policeParam = activeChip === "police_pending" ? "pending" : undefined;
 
       const data = await api.listTenants({
         status: statusParam,
         kyc_verified: kycParam,
+        police_verification_status: policeParam,
         search: search.trim() || undefined,
       });
       setTenants(data);
@@ -79,7 +82,7 @@ export default function TenantsPage() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, phone, bed ID, or category..."
+            placeholder="Search name, phone, bed ID, category, or police ref..."
             className="input-field bg-white pl-10 shadow-sm"
           />
         </div>
@@ -170,6 +173,7 @@ export default function TenantsPage() {
                       )}
                       <TenantStatusBadge status={t.status} />
                       <KycBadge verified={t.kyc_verified} />
+                      <PoliceVerificationBadge status={t.police_verification_status} />
                       <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                         <FileText className="h-3 w-3" />
                         {t.documents_count}

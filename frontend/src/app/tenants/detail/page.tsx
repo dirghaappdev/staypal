@@ -6,11 +6,14 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
   ArrowRightLeft,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   FileUp,
   LogOut,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   X,
@@ -27,6 +30,7 @@ import {
 import type {
   DocType,
   PaymentMethod,
+  PoliceVerificationStatus,
   RentPayment,
   Room,
   Tenant,
@@ -35,6 +39,7 @@ import type {
 import {
   KycBadge,
   PaymentStatusBadge,
+  PoliceVerificationBadge,
   TenantStatusBadge,
 } from "@/components/StatusBadge";
 
@@ -70,6 +75,16 @@ function TenantDetailContent() {
   const [payRef, setPayRef] = useState("");
   const [shareTarget, setShareTarget] = useState<SharePaymentTarget | null>(null);
 
+  const [policeStatus, setPoliceStatus] = useState<PoliceVerificationStatus>("pending");
+  const [policeStation, setPoliceStation] = useState("");
+  const [policeNumber, setPoliceNumber] = useState("");
+  const [policeSubmittedAt, setPoliceSubmittedAt] = useState("");
+  const [policeVerifiedAt, setPoliceVerifiedAt] = useState("");
+  const [policeNotes, setPoliceNotes] = useState("");
+  const [savingPolice, setSavingPolice] = useState(false);
+  const [policeSavedMsg, setPoliceSavedMsg] = useState<string | null>(null);
+  const [copiedSummary, setCopiedSummary] = useState(false);
+
   const loadAll = useCallback(async () => {
     if (!tenantId || Number.isNaN(tenantId)) {
       setError("Invalid tenant ID.");
@@ -88,6 +103,12 @@ function TenantDetailContent() {
       setDocuments(dData);
       setPayments(pData);
       setRooms(rData);
+      setPoliceStatus(tData.police_verification_status || "pending");
+      setPoliceStation(tData.police_station || "");
+      setPoliceNumber(tData.police_verification_number || "");
+      setPoliceSubmittedAt(tData.police_submitted_at || "");
+      setPoliceVerifiedAt(tData.police_verified_at || "");
+      setPoliceNotes(tData.police_notes || "");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load tenant profile.");
     } finally {
@@ -107,6 +128,74 @@ function TenantDetailContent() {
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update KYC status.");
+    }
+  };
+
+  const handleSavePoliceVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tenant) return;
+    try {
+      setSavingPolice(true);
+      setError(null);
+      setPoliceSavedMsg(null);
+      const today = getTodayISO();
+      const nextSubmitted =
+        policeSubmittedAt ||
+        (policeStatus === "submitted" || policeStatus === "verified" ? today : "");
+      const nextVerified =
+        policeStatus === "verified" ? policeVerifiedAt || today : policeVerifiedAt || "";
+
+      await api.updateTenant(tenant.id, {
+        police_verification_status: policeStatus,
+        police_station: policeStation.trim() || null,
+        police_verification_number: policeNumber.trim() || null,
+        police_submitted_at: nextSubmitted || null,
+        police_verified_at: policeStatus === "verified" ? nextVerified || today : null,
+        police_notes: policeNotes.trim() || null,
+      });
+      await loadAll();
+      setPoliceSavedMsg("Police verification updated.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save police verification.");
+    } finally {
+      setSavingPolice(false);
+    }
+  };
+
+  const handleCopyPoliceIntimation = async () => {
+    if (!tenant) return;
+    const lines = [
+      `TENANT POLICE VERIFICATION SUMMARY`,
+      `Name: ${tenant.full_name}`,
+      `Mobile: ${tenant.phone}`,
+      `Email: ${tenant.email || "—"}`,
+      `Room / Bed: ${
+        tenant.room_number && tenant.bed_label
+          ? `Room ${tenant.room_number} • ${tenant.bed_code || tenant.bed_label}`
+          : tenant.room_snapshot || "—"
+      }`,
+      `Move-in Date: ${tenant.move_in_date}`,
+      `Occupation / Org: ${
+        [tenant.occupation, tenant.company_or_college].filter(Boolean).join(" - ") || "—"
+      }`,
+      `Home City: ${tenant.city || "—"}`,
+      `Permanent Address: ${tenant.permanent_address || "—"}`,
+      `Emergency Contact: ${
+        [tenant.emergency_contact_name, tenant.emergency_contact_phone]
+          .filter(Boolean)
+          .join(" / ") || "—"
+      }`,
+      `Police Station: ${policeStation || "—"}`,
+      `Verification Status: ${policeStatus.toUpperCase()}${
+        policeNumber ? ` (Ref: ${policeNumber})` : ""
+      }`,
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(lines);
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 2000);
+    } catch {
+      setError("Could not copy to clipboard.");
     }
   };
 
@@ -291,6 +380,7 @@ function TenantDetailContent() {
               )}
               <TenantStatusBadge status={tenant.status} />
               <KycBadge verified={tenant.kyc_verified} />
+              <PoliceVerificationBadge status={tenant.police_verification_status} />
             </div>
           </div>
         </div>
@@ -457,6 +547,159 @@ function TenantDetailContent() {
                 </div>
               )}
             </dl>
+          </section>
+
+          {/* Police Verification Card */}
+          <section className="app-card p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {policeStatus === "verified" ? (
+                  <ShieldCheck className="h-4 w-4 text-emerald-700" />
+                ) : (
+                  <ShieldAlert className="h-4 w-4 text-amber-600" />
+                )}
+                <h2 className="text-sm font-bold text-slate-900">Police Verification</h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyPoliceIntimation}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 active:scale-95"
+                >
+                  {copiedSummary ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy Intimation
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDocType("police_verification");
+                    setActiveTab("kyc");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-teal-200 bg-teal-50 px-2.5 py-1.5 text-[11px] font-semibold text-teal-800 active:scale-95"
+                >
+                  <FileUp className="h-3.5 w-3.5" />
+                  Upload NOC
+                </button>
+              </div>
+            </div>
+
+            {policeSavedMsg && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+                {policeSavedMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleSavePoliceVerification} className="space-y-3">
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    ["pending", "Pending"],
+                    ["submitted", "Submitted"],
+                    ["verified", "Verified"],
+                  ] as [PoliceVerificationStatus, string][]
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => {
+                      setPoliceStatus(val);
+                      setPoliceSavedMsg(null);
+                      if (val === "submitted" && !policeSubmittedAt) {
+                        setPoliceSubmittedAt(getTodayISO());
+                      }
+                      if (val === "verified") {
+                        if (!policeSubmittedAt) setPoliceSubmittedAt(getTodayISO());
+                        if (!policeVerifiedAt) setPoliceVerifiedAt(getTodayISO());
+                      }
+                    }}
+                    className={`rounded-xl border py-2 text-xs font-bold transition active:scale-95 ${
+                      policeStatus === val
+                        ? val === "verified"
+                          ? "border-emerald-700 bg-emerald-700 text-white"
+                          : val === "submitted"
+                          ? "border-indigo-700 bg-indigo-700 text-white"
+                          : "border-rose-700 bg-rose-700 text-white"
+                        : "border-slate-200 bg-slate-50 text-slate-700"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Police Station / Jurisdiction
+                  </label>
+                  <input
+                    value={policeStation}
+                    onChange={(e) => setPoliceStation(e.target.value)}
+                    placeholder="e.g. Hinjawadi Police Station"
+                    className="input-field min-h-[38px] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    PCC / Ack Reference No.
+                  </label>
+                  <input
+                    value={policeNumber}
+                    onChange={(e) => setPoliceNumber(e.target.value)}
+                    placeholder="e.g. MH-PCC-2026-1042"
+                    className="input-field min-h-[38px] font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Submitted Date
+                  </label>
+                  <input
+                    type="date"
+                    value={policeSubmittedAt}
+                    onChange={(e) => setPoliceSubmittedAt(e.target.value)}
+                    className="input-field min-h-[38px] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    Verified / Clearance Date
+                  </label>
+                  <input
+                    type="date"
+                    value={policeVerifiedAt}
+                    onChange={(e) => setPoliceVerifiedAt(e.target.value)}
+                    className="input-field min-h-[38px] text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <input
+                  value={policeNotes}
+                  onChange={(e) => setPoliceNotes(e.target.value)}
+                  placeholder="Officer remarks / portal tracking note (optional)"
+                  className="input-field min-h-[38px] text-xs"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingPolice}
+                className="btn-primary w-full py-2.5 text-xs"
+              >
+                {savingPolice ? "Saving..." : "Save Police Verification"}
+              </button>
+            </form>
           </section>
         </div>
       )}

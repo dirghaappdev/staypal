@@ -43,6 +43,7 @@ Apply migrations sequentially via **Supabase CLI** (`supabase db push`) or the S
 5. `20261214000001_pin_session_rls_and_docs.sql`: `private.manager_sessions`, `private.pin_attempts`, `private.has_valid_manager_session()`, `public.verify_manager_pin`, `public.validate_manager_session`, `public.logout_manager_session`, `public.tenant_document_files` (base64 KYC storage accessible under session RLS), and single-tenant PG RLS policies (`anon, authenticated`).
 6. `20261214000002_catchy_bed_categories.sql`: Replaces starter `A1`–`E1` codes with descriptive catchy names (`BREEZE`, `HAVEN`, `SKYLINE`, `LOUNGE`, `COSY`) and updates matching `beds.bed_code` values (`101-BREEZE-1`, etc.).
 7. `20261214000003_add_maharashtra_city.sql`: Adds nullable `city` column to `public.tenants` and `public.pg_settings`.
+8. `20261215000001_tenant_police_verification.sql`: Adds `police_verification_status` (`pending` / `submitted` / `verified`), `police_station`, `police_verification_number`, `police_submitted_at`, `police_verified_at`, and `police_notes` to `public.tenants`, plus allows `'police_verification'` in `tenant_documents.doc_type`.
 
 ---
 
@@ -56,9 +57,9 @@ Apply migrations sequentially via **Supabase CLI** (`supabase db push`) or the S
     2. *Floors*: Floors, rooms per floor, beds per room — either **Same on All Floors** or **Per-Floor Mix (1BHK / 2BHK)** with different flat counts per floor and per-flat-type default bed counts — plus bed category mixing (rotate tiers, custom mix per room, or single tier) and PG city (`MaharashtraCitySelect`).
     3. *Beds & Cost*: Single-floor pill tabs + accordion room cards with category mix badges, editable unique `bed_code`, per-bed category picker, and per-bed `monthly_rent`.
   - `/rooms` (`rooms/page.tsx`): Floor/room/bed inventory, multi-category bed summary pills per room, **Add Room** modal with per-bed category & rent mixing, quick **Assign**, and **Move Resident Bed** transfer modal (optionally updates rent to target bed charge).
-  - `/tenants` (`tenants/page.tsx`): Resident list with status/KYC filters and search by name, phone, `bed_code`, `bed_label`, city, or bed category.
-  - `/tenants/register` (`tenants/register/page.tsx`): Resident onboarding with floor/room/bed picker, `MaharashtraCitySelect` (Tier 1/2/3 Maharashtra cities + Other), deposit/rent terms, and queued KYC uploads.
-  - `/tenants/detail` (`tenants/detail/page.tsx`): Resident profile, KYC vault viewer (`tenant_document_files`), bed transfer, checkout, and WhatsApp/SMS payment trigger.
+  - `/tenants` (`tenants/page.tsx`): Resident list with status/KYC/`Police Pending` filters and search by name, phone, `bed_code`, `bed_label`, city, bed category, or police reference.
+  - `/tenants/register` (`tenants/register/page.tsx`): Resident onboarding with floor/room/bed picker, `MaharashtraCitySelect` (Tier 1/2/3 Maharashtra cities + Other), deposit/rent terms, initial police verification status, and queued KYC uploads (including Police Verification / NOC).
+  - `/tenants/detail` (`tenants/detail/page.tsx`): Resident profile, **Police Verification** management card (status, station, PCC/ack reference, copyable intimation summary, and NOC upload shortcut), KYC vault viewer (`tenant_document_files`), bed transfer, checkout, and WhatsApp/SMS payment trigger.
   - `/payments` (`payments/page.tsx`) & `/pay` (`pay/page.tsx`): Billing records, UPI settings (`pg_settings`), and shareable payment page.
 - **Data Access (`frontend/src/lib/api.ts`)**: Single typed `api` module wrapping all Supabase queries, demo seeders, config persistence (`applyPgConfig`, `saveBedCategoriesBulk`), tenant transfers, and KYC blob/document handling.
 

@@ -40,6 +40,7 @@ export const DOC_TYPE_LABELS: Record<string, string> = {
   passport: "Passport",
   voter_id: "Voter ID",
   driving_license: "Driving License",
+  police_verification: "Police Verification / NOC",
   photo: "Passport Photo",
   other: "Other ID",
 };
